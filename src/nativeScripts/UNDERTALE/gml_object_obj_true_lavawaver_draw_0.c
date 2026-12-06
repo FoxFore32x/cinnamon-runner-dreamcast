@@ -5,7 +5,9 @@
 #include "runner.h"
 #include "vm_builtins.h"
 
+#ifdef PLATFORM_3DS
 #include "3ds/3ds_renderer.h"
+#endif
 
 static NativeVarBinding sinerBinding = NATIVE_VAR_BINDING_INIT;
 static NativeVarBinding boffBinding = NATIVE_VAR_BINDING_INIT;
@@ -51,6 +53,7 @@ static bool trueLavawaverDraw(VMContext* ctx, RValue* outResult) {
         waveX[i] = self->x + GMLReal_sin(a / b) * c;
     }
 
+    #ifdef PLATFORM_3DS
     bool drawn = C3D_drawTrueLavaWave(renderer, tpagIndex, left, width, xOffset,
         self->y, waveX, renderer->drawAlpha);
     if (!drawn && tpag != nullptr && width > 0.0f) {
@@ -81,6 +84,7 @@ static bool trueLavawaverDraw(VMContext* ctx, RValue* outResult) {
             }
         }
     }
+    #endif
     NativeScript_setVariable(ctx, self, &aBinding, "a", RValue_makeReal(a));
 
     renderer->drawAlpha = (float)(GMLReal_sin(siner / 12.0) * 0.3 + 0.5);
