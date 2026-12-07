@@ -6,8 +6,8 @@
 static Runner* g_runner = NULL;
 
 //Platform res
-static int32_t g_width = 256;
-static int32_t g_height = 192;
+static int32_t g_width = 640;
+static int32_t g_height = 480;
 
 bool platformInit(int32_t reqW, int32_t reqH, const char* title, bool headless, bool fullscreen){
     (void)reqW;
