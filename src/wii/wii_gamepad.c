@@ -232,8 +232,7 @@ static void disconnectGamepadSlot(GamepadSlot* slot) {
 static GamepadSlot* assignGamepadSlot(RunnerGamepadState* gamepads, uint32_t* nextSlotIndex,
     int jid, const char* description, const char* guid) {
     if (gamepads == NULL || nextSlotIndex == NULL || *nextSlotIndex >= MAX_GAMEPADS) return NULL;
-    //GamepadSlot* slot = &gamepads->slots[*nextSlotIndex];
-    GamepadSlot* slot = &gamepads->slots[candidate->channel];
+    GamepadSlot* slot = &gamepads->slots[*nextSlotIndex];
     (*nextSlotIndex)++;
 
     bool descriptionChanged = strcmp(slot->description, description) != 0;
