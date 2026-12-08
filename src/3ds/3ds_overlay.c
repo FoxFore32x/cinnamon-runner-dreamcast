@@ -190,7 +190,10 @@ typedef struct {
     u64 fpsWindowStartTick;
     uint32_t fpsWindowFrames;
     float fps;
+    float frameMs;
     float tickMs;
+    float gpuWaitMs;
+    float gpuMs;
     float stepMs;
     float drawMs;
     float audioMs;
@@ -432,6 +435,9 @@ void n3ds_overlayUpdate(const N3DSOverlayTimings* timing, const Runner* runner) 
         stats->fpsWindowFrames = 0u;
     }
 
+    stats->frameMs = n3ds_ticksToMsF(timing->frameIntervalTicks);
+    stats->gpuWaitMs = n3ds_ticksToMsF(timing->gpuWaitTicks);
+    stats->gpuMs = timing->previousGpuMs;
     stats->tickMs = timing->workEndTick >= timing->workStartTick
                         ? n3ds_ticksToMsF(timing->workEndTick - timing->workStartTick)
                         : 0.0f;
@@ -467,6 +473,12 @@ void n3ds_overlayDraw(Renderer* renderer, const Runner* runner) {
     uint32_t residentAtlasPages = C3D_getAtlasPages(renderer);
     uint32_t atlasPageCount = C3D_getAtlasPageLimit(renderer);
     uint32_t residentAtlasKb = C3D_getAtlasVramBytes(renderer) / 1024u;
+    uint32_t atlasBudgetKb = C3D_getAtlasBudgetBytes(renderer) / 1024u;
+    static uint32_t lastAtlasLoads = 0u;
+    uint32_t atlasLoads = C3D_getAtlasLoadCount(renderer);
+    uint32_t atlasLoadsThisFrame = atlasLoads - lastAtlasLoads;
+    lastAtlasLoads = atlasLoads;
+    uint32_t linearFreeKb = n3ds_getFreeLinearBytes() / 1024u;
 
     N3DSRendererAtlasSizeBucket sizeBuckets[8];
     memset(sizeBuckets, 0, sizeof(sizeBuckets));
@@ -483,7 +495,7 @@ void n3ds_overlayDraw(Renderer* renderer, const Runner* runner) {
     }
 
     uint32_t trackedVramFreeBytes = vramSpaceFree();
-    uint32_t trackedAppFreeKb = n3ds_getFreeHeapBudgetBytes() / 1024u;
+    uint32_t trackedAppFreeKb = n3ds_getFreeHeapBytes() / 1024u;
     uint32_t trackedVramFreeKb = trackedVramFreeBytes / 1024u;
 
     char text[1024];
@@ -491,22 +503,27 @@ void n3ds_overlayDraw(Renderer* renderer, const Runner* runner) {
         snprintf(text, sizeof(text),
             "Room: %.*s\n"
             "FPS: %.1f\n"
-            "Tick: %.2fms\n"
+            "Frame: %.2fms\n"
+            "CPU: %.2fms\n"
+            "GPU prev/wait: %.2f/%.2fms\n"
             "Step: %.2fms\n"
             "Draw: %.2fms\n"
             "Audio: %.2fms\n"
-            "Heap Free: %lu KB\n"
+            "Heap/Linear Free: %lu/%lu KB\n"
             "VRAM Free: %lu KB\n"
             "Room Speed: %lu\n"
-            "Atlas: %lu/%lu %lu KB\n"
+            "Atlas: %lu/%lu %lu/%lu KB +%lu\n"
             "  %lux%lu: %lu/%lu\n"
             "Instances: %ld\n"
             "Structs: %ld",
-            roomNameLength, roomName, (double)stats->fps, (double)stats->tickMs, (double)stats->stepMs,
+            roomNameLength, roomName, (double)stats->fps, (double)stats->frameMs,
+            (double)stats->tickMs, (double)stats->gpuMs, (double)stats->gpuWaitMs, (double)stats->stepMs,
             (double)stats->drawMs, (double)stats->audioMs, (unsigned long)trackedAppFreeKb,
+            (unsigned long)linearFreeKb,
             (unsigned long)trackedVramFreeKb, (unsigned long)roomSpeed,
             (unsigned long)residentAtlasPages, (unsigned long)atlasPageCount,
-            (unsigned long)residentAtlasKb, (unsigned long)sizeBuckets[bestBucket].width,
+            (unsigned long)residentAtlasKb, (unsigned long)atlasBudgetKb,
+            (unsigned long)atlasLoadsThisFrame, (unsigned long)sizeBuckets[bestBucket].width,
             (unsigned long)sizeBuckets[bestBucket].height,
             (unsigned long)sizeBuckets[bestBucket].residentPages,
             (unsigned long)sizeBuckets[bestBucket].totalPages,
@@ -516,21 +533,26 @@ void n3ds_overlayDraw(Renderer* renderer, const Runner* runner) {
         snprintf(text, sizeof(text),
             "Room: %.*s\n"
             "FPS: %.1f\n"
-            "Tick: %.2fms\n"
+            "Frame: %.2fms\n"
+            "CPU: %.2fms\n"
+            "GPU prev/wait: %.2f/%.2fms\n"
             "Step: %.2fms\n"
             "Draw: %.2fms\n"
             "Audio: %.2fms\n"
-            "Heap Free: %lu KB\n"
+            "Heap/Linear Free: %lu/%lu KB\n"
             "VRAM Free: %lu KB\n"
             "Room Speed: %lu\n"
-            "Atlas: %lu/%lu %lu KB\n"
+            "Atlas: %lu/%lu %lu/%lu KB +%lu\n"
             "Instances: %ld\n"
             "Structs: %ld",
-            roomNameLength, roomName, (double)stats->fps, (double)stats->tickMs, (double)stats->stepMs,
+            roomNameLength, roomName, (double)stats->fps, (double)stats->frameMs,
+            (double)stats->tickMs, (double)stats->gpuMs, (double)stats->gpuWaitMs, (double)stats->stepMs,
             (double)stats->drawMs, (double)stats->audioMs, (unsigned long)trackedAppFreeKb,
+            (unsigned long)linearFreeKb,
             (unsigned long)trackedVramFreeKb, (unsigned long)roomSpeed,
             (unsigned long)residentAtlasPages, (unsigned long)atlasPageCount,
-            (unsigned long)residentAtlasKb,
+            (unsigned long)residentAtlasKb, (unsigned long)atlasBudgetKb,
+            (unsigned long)atlasLoadsThisFrame,
             (long)(runner != NULL ? arrlen(runner->instances) : 0),
             (long)(runner != NULL ? arrlen(runner->structInstances) : 0));
     }

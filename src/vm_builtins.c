@@ -3683,9 +3683,9 @@ static RValue builtin_game_get_speed(VMContext* ctx, MAYBE_UNUSED RValue* args, 
 
 static RValue builtin_game_set_speed(VMContext* ctx, MAYBE_UNUSED RValue* args, MAYBE_UNUSED int32_t argCount) {
     if (2 > argCount) return RValue_makeUndefined();
-
-    int32_t type = RValue_toInt32(args[0]);
-    GMLReal speedValue = RValue_toReal(args[1]);
+//correct arg order based off of the gm manual.
+    GMLReal speedValue = RValue_toReal(args[0]);
+    int32_t type = RValue_toInt32(args[1]);  
     GMLReal fps = (type == 0) ? speedValue : (speedValue > 0.0 ? (GMLReal) (1000000.0 / speedValue) : 0.0);
 
     ctx->runner->gameSpeedOverride = fps;
@@ -12837,7 +12837,7 @@ static RValue builtin_draw_arrow(MAYBE_UNUSED VMContext* ctx, RValue* args, int3
         uint32_t color = runner->renderer->drawColor;
         float alpha = runner->renderer->drawAlpha;
 
-        runner->renderer->vtable->drawLine(runner->renderer, x1, y1, x2, y2, color, color, alpha);
+        runner->renderer->vtable->drawLine(runner->renderer, x1, y1, x2, y2, 1.0f, color, alpha);
         runner->renderer->vtable->drawTriangle(runner->renderer, tx1, ty1, tx2, ty2, tx3, ty3, color, color, color, alpha, false);
     }
 
@@ -13172,6 +13172,33 @@ static RValue builtin_surface_resize(VMContext* ctx, RValue* args, MAYBE_UNUSED 
     return RValue_makeUndefined();
 }
 
+uint8_t* gSurfacePixelCachePixels = nullptr;
+static int32_t gSurfacePixelCacheId = -1;
+static int32_t gSurfacePixelCacheW = 0;
+static int32_t gSurfacePixelCacheH = 0;
+
+void VM_surfacePixelCacheClear(void) {
+    free(gSurfacePixelCachePixels);
+    gSurfacePixelCachePixels = nullptr;
+    gSurfacePixelCacheId = -1;
+}
+
+static const uint8_t* surfacePixelsCached(Runner* runner, int32_t surfaceId, int32_t w, int32_t h) {
+    if (gSurfacePixelCachePixels != nullptr && gSurfacePixelCacheId == surfaceId && gSurfacePixelCacheW == w && gSurfacePixelCacheH == h)
+        return gSurfacePixelCachePixels;
+    VM_surfacePixelCacheClear();
+    uint8_t* pixels = (uint8_t*)safeMalloc((size_t)w * (size_t)h * 4);
+    if (!runner->renderer->vtable->surfaceGetPixels(runner->renderer, surfaceId, pixels)) {
+        free(pixels);
+        return nullptr;
+    }
+    gSurfacePixelCachePixels = pixels;
+    gSurfacePixelCacheId = surfaceId;
+    gSurfacePixelCacheW = w;
+    gSurfacePixelCacheH = h;
+    return pixels;
+}
+
 static RValue builtin_surface_getpixel(VMContext* ctx, RValue* args, MAYBE_UNUSED int32_t argCount) {
     Runner* runner = ctx->runner;
 
@@ -13182,14 +13209,10 @@ static RValue builtin_surface_getpixel(VMContext* ctx, RValue* args, MAYBE_UNUSE
     int32_t h = (int32_t) Renderer_getSurfaceHeight(runner->renderer, surfaceId);
     if (x < 0 || x >= w || y < 0 || y >= h) return RValue_makeInt32(0);
 
-    uint8_t* surfacePixels = (uint8_t*)safeMalloc((size_t)w * (size_t)h * 4);
-    if (!runner->renderer->vtable->surfaceGetPixels(runner->renderer, surfaceId, surfacePixels)) {
-        free(surfacePixels);
-        return RValue_makeInt32(0);
-    }
-    uint8_t* p = surfacePixels + (((h - 1 - y) * w) + x) * 4;
+    const uint8_t* surfacePixels = surfacePixelsCached(runner, surfaceId, w, h);
+    if (surfacePixels == nullptr) return RValue_makeInt32(0);
+    const uint8_t* p = surfacePixels + (((h - 1 - y) * w) + x) * 4;
     uint32_t bgr = p[0] | (p[1] << 8) | (p[2] << 16);
-    free(surfacePixels);
 
     return RValue_makeInt32(bgr);
 }
@@ -13203,14 +13226,10 @@ static RValue builtin_surface_getpixel_ext(VMContext* ctx, RValue* args, MAYBE_U
     int32_t h = (int32_t) Renderer_getSurfaceHeight(runner->renderer, surfaceId);
     if (x < 0 || x >= w || y < 0 || y >= h) return RValue_makeReal(0.0);
 
-    uint8_t* surfacePixels = (uint8_t*)safeMalloc((size_t)w * (size_t)h * 4);
-    if (!runner->renderer->vtable->surfaceGetPixels(runner->renderer, surfaceId, surfacePixels)) {
-        free(surfacePixels);
-        return RValue_makeReal(0.0);
-    }
-    uint8_t* p = surfacePixels + (((h - 1 - y) * w) + x) * 4;
+    const uint8_t* surfacePixels = surfacePixelsCached(runner, surfaceId, w, h);
+    if (surfacePixels == nullptr) return RValue_makeReal(0.0);
+    const uint8_t* p = surfacePixels + (((h - 1 - y) * w) + x) * 4;
     uint32_t abgr = p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
-    free(surfacePixels);
 
     return RValue_makeReal((GMLReal)abgr);
 }
@@ -13954,19 +13973,7 @@ static RValue builtin_display_set_gui_maximise(VMContext* ctx, MAYBE_UNUSED RVal
     return RValue_makeUndefined();
 }
 
-// place_meeting(x, y, obj) - returns true if the calling instance would collide with obj at position (x, y)
-static RValue builtin_place_meeting(VMContext* ctx, RValue* args, int32_t argCount) {
-    REQUIRE_ARGC_AT_LEAST("place_meeting", 3, RValue_makeBool(false));
-
-    Runner* runner = ctx->runner;
-    Instance* caller = ctx->currentCallFrame->self;
-    if (caller == nullptr) return RValue_makeBool(false);
-
-    GMLReal testX = RValue_toReal(args[0]);
-    GMLReal testY = RValue_toReal(args[1]);
-    int32_t target = VM_resolveInstanceTarget(ctx, RValue_toInt32(args[2]));
-    if (target == INSTANCE_NOONE) return RValue_makeBool(false);
-
+bool VMBuiltins_placeMeeting(Runner* runner, Instance* caller, GMLReal testX, GMLReal testY, int32_t target) {
     // ALWAYS SYNC THE GRID BEFORE CHANGING THE INSTANCE POSITION TO AVOID "SYNCING" THE TEST POSITION!
     SpatialGrid_syncGrid(runner, runner->spatialGrid);
 
@@ -14011,7 +14018,20 @@ static RValue builtin_place_meeting(VMContext* ctx, RValue* args, int32_t argCou
     caller->x = savedX;
     caller->y = savedY;
 
-    return RValue_makeBool(found);
+    return found;
+}
+
+// place_meeting(x, y, obj) - returns true if the calling instance would collide with obj at position (x, y)
+static RValue builtin_place_meeting(VMContext* ctx, RValue* args, int32_t argCount) {
+    REQUIRE_ARGC_AT_LEAST("place_meeting", 3, RValue_makeBool(false));
+
+    Instance* caller = ctx->currentCallFrame->self;
+    if (caller == nullptr) return RValue_makeBool(false);
+
+    int32_t target = VM_resolveInstanceTarget(ctx, RValue_toInt32(args[2]));
+    if (target == INSTANCE_NOONE) return RValue_makeBool(false);
+    return RValue_makeBool(VMBuiltins_placeMeeting(ctx->runner, caller,
+        RValue_toReal(args[0]), RValue_toReal(args[1]), target));
 }
 
 // GameMaker rounds the coordinates when in collision compatibility mode
@@ -16189,7 +16209,6 @@ static RValue builtin_layer_depth(VMContext* ctx, RValue* args, MAYBE_UNUSED int
     RuntimeLayer* runtimeLayer = Runner_findRuntimeLayerById(runner, id);
     if (runtimeLayer != nullptr && runtimeLayer->depth != depth) {
         runtimeLayer->depth = depth;
-        runtimeLayer->drawOrder = ++runner->nextLayerDrawOrder;
         runner->drawableListSortDirty = true;
     }
 

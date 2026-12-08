@@ -1152,7 +1152,7 @@ elseif(PLATFORM STREQUAL "wii")
 elseif(PLATFORM STREQUAL "3ds")
     set_target_properties(butterscotch PROPERTIES OUTPUT_NAME cinnamon)
     target_sources(butterscotch PRIVATE src/image/image_decoder.c)
-    add_compile_definitions(PLATFORM_3DS USE_FLOAT_REALS NO_RVALUE_INT64)
+    add_compile_definitions(PLATFORM_3DS USE_FLOAT_REALS)
 
     option(ENABLE_VM_GML_PROFILER "Enable Butterscotch VM/interpreter profiler" ON)
     if(ENABLE_VM_GML_PROFILER)
@@ -1331,9 +1331,9 @@ elseif(PLATFORM STREQUAL "3ds")
     add_custom_command(
         OUTPUT "${N3DS_SHADER_C}"
         BYPRODUCTS "${N3DS_SHADER_SHBIN}"
-        COMMAND "${CTR_PICASSO}" -o "${N3DS_SHADER_SHBIN}" "${N3DS_RESOURCE_ROOT}/shaders/3ds_2d.pica"
+        COMMAND "${CTR_PICASSO}" -o "${N3DS_SHADER_SHBIN}" "${N3DS_RESOURCE_ROOT}/shaders/3ds_2d.pica" "${N3DS_RESOURCE_ROOT}/shaders/3ds_ring.pica"
         COMMAND "${CMAKE_COMMAND}" "-DINPUT=${N3DS_SHADER_SHBIN}" "-DOUTPUT=${N3DS_SHADER_C}" -DSYMBOL=n3ds_2d_shbin -P "${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake"
-        DEPENDS "${N3DS_RESOURCE_ROOT}/shaders/3ds_2d.pica" "${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake"
+        DEPENDS "${N3DS_RESOURCE_ROOT}/shaders/3ds_2d.pica" "${N3DS_RESOURCE_ROOT}/shaders/3ds_ring.pica" "${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake"
         COMMENT "Embedding 3DS shader"
         VERBATIM
     )
@@ -1392,7 +1392,9 @@ elseif(PLATFORM STREQUAL "3ds")
     endif()
 
     set(N3DS_MENU_T3X_OUTPUTS)
-    foreach(N3DS_MENU_TEXTURE font door soul intro_logo intro_heart intro_depth intro_noise 270767334)
+    foreach(N3DS_MENU_TEXTURE font door soul intro_logo intro_heart intro_depth intro_noise 270767334
+        device_postgame_background device_postgame_animation_0 device_postgame_animation_1
+        device_postgame_animation_2 device_postgame_animation_3 device_postgame_animation_4)
         set(N3DS_MENU_SOURCE ${N3DS_ROMFS_SOURCE_DIR}/launcher/${N3DS_MENU_TEXTURE}.png)
         if(EXISTS ${N3DS_MENU_SOURCE})
             if(NOT CTR_TEX3DS)

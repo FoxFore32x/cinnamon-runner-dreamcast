@@ -1,4 +1,6 @@
 #include "3ds_c3d_draw.h"
+#include "3ds_c3d_fx.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -32,20 +34,53 @@ static void n3ds_c3dBindBuffer(N3DSC3DDrawContext* ctx) {
     ctx->bufferDirty = false;
 }
 
-static void n3ds_c3dBindState(N3DSC3DDrawContext* ctx) {
-    C3D_BindProgram(&ctx->shaderProg);
-    C3D_SetAttrInfo(&ctx->attrInfo);
+static void n3ds_c3dUploadTexOffsets(N3DSC3DDrawContext* ctx, const float offsets[6]) {
+    for (int i = 0; i < 3; ++i) {
+        if (ctx->uLocTexOff[i] >= 0)
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocTexOff[i], offsets[i * 2],
+                offsets[i * 2 + 1], 0.0f, 0.0f);
+    }
+}
+
+static void n3ds_c3dBindTev(N3DSC3DDrawContext* ctx) {
+    if (ctx->fx.kind != N3DS_FX_NONE) {
+        n3ds_c3dFxBindTev(ctx);
+        ctx->fxTevDirty = true;
+        return;
+    }
+    if (ctx->fxTevDirty) {
+        for (int i = 2; i < 6; ++i)
+            C3D_TexEnvInit(C3D_GetTexEnv(i));
+        ctx->fxTevDirty = false;
+    }
     C3D_TexEnv* env = C3D_GetTexEnv(0);
     C3D_TexEnvInit(env);
     C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
     C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
     env = C3D_GetTexEnv(1);
     C3D_TexEnvInit(env);
-    if (ctx->premultiplyAlpha) {
+    if (ctx->fogEnabled) {
+        C3D_TexEnvSrc(env, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, 0);
+        C3D_TexEnvColor(env, ctx->fogColor);
+        if (ctx->premultiplyAlpha) {
+            C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, 0);
+            C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+        } else {
+            C3D_TexEnvFunc(env, C3D_RGB, GPU_REPLACE);
+        }
+    } else if (ctx->premultiplyAlpha) {
         C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, 0);
         C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, 0);
         C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
     }
+}
+
+static void n3ds_c3dBindState(N3DSC3DDrawContext* ctx) {
+    static const float zeroOffsets[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    C3D_BindProgram(&ctx->shaderProg);
+    C3D_SetAttrInfo(&ctx->attrInfo);
+    n3ds_c3dBindTev(ctx);
+    n3ds_c3dUploadTexOffsets(ctx, zeroOffsets);
     if (ctx->blendEnabled) {
         C3D_AlphaBlend(ctx->blendColorEq, ctx->blendAlphaEq, ctx->blendSrcColor, ctx->blendDstColor,
             ctx->blendSrcAlpha, ctx->blendDstAlpha);
@@ -69,10 +104,30 @@ static bool n3ds_c3dWrapStream(N3DSC3DDrawContext* ctx) {
     return true;
 }
 
+N3DSC3DVertex* n3ds_c3dReserveScratch(
+    N3DSC3DDrawContext* ctx, uint32_t vertexCount, uint32_t* outFirst) {
+    if (ctx == NULL || outFirst == NULL || vertexCount == 0u ||
+        vertexCount > ctx->streamVertexCapacity)
+        return NULL;
+    uint32_t first = (ctx->streamVertexOffset + ctx->vertexCount + 3u) & ~3u;
+    if (first + vertexCount > ctx->streamVertexCapacity) {
+        uint32_t batchVertexCount = ctx->vertexCount;
+        ctx->vertexCount = 0;
+        if (!n3ds_c3dWrapStream(ctx)) {
+            ctx->vertexCount = batchVertexCount;
+            return NULL;
+        }
+        first = 0;
+    }
+    *outFirst = first;
+    return ctx->vertexBuffer + first;
+}
+
 static bool n3ds_c3dReserve(
     N3DSC3DDrawContext* ctx, C3D_Tex* tex, uint32_t vertexCount, bool indexedQuads,
     bool linear) {
     if (ctx == NULL) return false;
+    n3ds_c3dAcquireFrame(ctx);
     if (ctx->forceNearest) linear = false;
     uint32_t batchVertexCapacity = indexedQuads ? ctx->quadCapacity * 4u : ctx->vertexCapacity;
     if (vertexCount > batchVertexCapacity) return false;
@@ -129,6 +184,56 @@ static inline void n3ds_c3dWriteVertex(
     out->a = (uint8_t)((color >> 24) & 0xFFu);
 }
 
+#define N3DS_RING_SEGMENTS 96u
+
+static void n3ds_c3dInitRing(N3DSC3DDrawContext* ctx) {
+    if (ctx->dvlb->numDVLE < 2) return;
+    if (R_FAILED(shaderProgramInit(&ctx->ringProg))) return;
+    // 3ds_ring needs to come after 3ds_2d given DVLE follows pica order in the cmake lists
+    if (R_FAILED(shaderProgramSetVsh(&ctx->ringProg, &ctx->dvlb->DVLE[1]))) {
+        shaderProgramFree(&ctx->ringProg);
+        return;
+    }
+    uint32_t vertexCount = (N3DS_RING_SEGMENTS + 1u) * 2u;
+    ctx->ringMesh = linearAlloc(sizeof(float) * 3u * vertexCount);
+    if (ctx->ringMesh == NULL) {
+        shaderProgramFree(&ctx->ringProg);
+        return;
+    }
+    for (uint32_t i = 0; i <= N3DS_RING_SEGMENTS; ++i) {
+        float angle = (float)i * (2.0f * (float)M_PI / (float)N3DS_RING_SEGMENTS);
+        float c = i == N3DS_RING_SEGMENTS ? 1.0f : cosf(angle);
+        float s = i == N3DS_RING_SEGMENTS ? 0.0f : sinf(angle);
+        float* pair = &ctx->ringMesh[i * 6u];
+        pair[0] = c;
+        pair[1] = s;
+        pair[2] = 0.0f;
+        pair[3] = c;
+        pair[4] = s;
+        pair[5] = 1.0f;
+    }
+    GSPGPU_FlushDataCache(ctx->ringMesh, (u32)(sizeof(float) * 3u * vertexCount));
+    AttrInfo_Init(&ctx->ringAttrInfo);
+    AttrInfo_AddLoader(&ctx->ringAttrInfo, 0, GPU_FLOAT, 3);
+    BufInfo_Init(&ctx->ringBufInfo);
+    BufInfo_Add(&ctx->ringBufInfo, ctx->ringMesh, sizeof(float) * 3u, 1, 0x0);
+    shaderInstance_s* shader = ctx->ringProg.vertexShader;
+    ctx->uLocRingProjection = shaderInstanceGetUniformLocation(shader, "uProjMtx");
+    ctx->uLocRingCenter = shaderInstanceGetUniformLocation(shader, "uRingCenter");
+    ctx->uLocRingAxes = shaderInstanceGetUniformLocation(shader, "uRingAxes");
+    ctx->uLocRingRadii = shaderInstanceGetUniformLocation(shader, "uRingRadii");
+    ctx->uLocRingColor = shaderInstanceGetUniformLocation(shader, "uRingColor");
+    if (ctx->uLocRingProjection < 0 || ctx->uLocRingCenter < 0 || ctx->uLocRingAxes < 0 ||
+        ctx->uLocRingRadii < 0 || ctx->uLocRingColor < 0) {
+        linearFree(ctx->ringMesh);
+        ctx->ringMesh = NULL;
+        shaderProgramFree(&ctx->ringProg);
+        return;
+    }
+    ctx->ringVertexCount = (uint16_t)vertexCount;
+    ctx->ringReady = true;
+}
+
 bool n3ds_c3dInit(N3DSC3DDrawContext* ctx, uint32_t maxQuads) {
     if (ctx == NULL || maxQuads == 0u || maxQuads > (UINT16_MAX + 1u) / 6u ||
         (size_t)maxQuads > SIZE_MAX / (16u * sizeof(N3DSC3DVertex)) ||
@@ -154,6 +259,12 @@ bool n3ds_c3dInit(N3DSC3DDrawContext* ctx, uint32_t maxQuads) {
         shaderInstanceGetUniformLocation(ctx->shaderProg.vertexShader, "uProjMtx");
     ctx->uLocTexelBias =
         shaderInstanceGetUniformLocation(ctx->shaderProg.vertexShader, "uTexelBias");
+    ctx->uLocTexOff[0] =
+        shaderInstanceGetUniformLocation(ctx->shaderProg.vertexShader, "uTexOff0");
+    ctx->uLocTexOff[1] =
+        shaderInstanceGetUniformLocation(ctx->shaderProg.vertexShader, "uTexOff1");
+    ctx->uLocTexOff[2] =
+        shaderInstanceGetUniformLocation(ctx->shaderProg.vertexShader, "uTexOff2");
 
     AttrInfo_Init(&ctx->attrInfo);
     AttrInfo_AddLoader(&ctx->attrInfo, 0, GPU_FLOAT, 2);
@@ -233,12 +344,15 @@ bool n3ds_c3dInit(N3DSC3DDrawContext* ctx, uint32_t maxQuads) {
     ctx->projectionDirty = true;
     ctx->currentTexture = &ctx->whiteTex;
     n3ds_c3dUpdateProjection(ctx, 400.0f, 240.0f);
+    n3ds_c3dInitRing(ctx);
     return true;
 }
 
 void n3ds_c3dBeginFrame(N3DSC3DDrawContext* ctx) {
     if (ctx == NULL) return;
     ctx->frameActive = true;
+    ctx->framePending = false;
+    ctx->frameWaitTicks = 0;
     ctx->vertexCount = 0;
     ctx->streamVertexOffset = 0;
     ctx->submitVertexOffset = 0;
@@ -250,7 +364,17 @@ void n3ds_c3dBeginFrame(N3DSC3DDrawContext* ctx) {
     n3ds_c3dUpdateWritePtr(ctx);
 }
 
+void n3ds_c3dAcquireFrame(N3DSC3DDrawContext* ctx) {
+    if (!ctx->framePending) return;
+    u64 startTick = svcGetSystemTick();
+    C3D_FrameBegin(0);
+    ctx->frameWaitTicks = svcGetSystemTick() - startTick;
+    ctx->previousGpuMs = C3D_GetDrawingTime();
+    ctx->framePending = false;
+}
+
 void n3ds_c3dEndFrame(N3DSC3DDrawContext* ctx) {
+    n3ds_c3dAcquireFrame(ctx);
     n3ds_c3dFlush(ctx);
     n3ds_c3dFlushSubmitRange(ctx);
     C3D_FrameEnd(GX_CMDLIST_FLUSH);
@@ -263,6 +387,10 @@ void n3ds_c3dDestroy(N3DSC3DDrawContext* ctx) {
     if (ctx->whiteTexReady) C3D_TexDelete(&ctx->whiteTex);
     if (ctx->quadIndexBuffer != NULL) linearFree(ctx->quadIndexBuffer);
     if (ctx->vertexBuffer != NULL) linearFree(ctx->vertexBuffer);
+    if (ctx->ringReady) {
+        linearFree(ctx->ringMesh);
+        shaderProgramFree(&ctx->ringProg);
+    }
     shaderProgramFree(&ctx->shaderProg);
     if (ctx->dvlb != NULL) DVLB_Free(ctx->dvlb);
     memset(ctx, 0, sizeof(*ctx));
@@ -338,6 +466,21 @@ void n3ds_c3dSetPremultiplyAlpha(N3DSC3DDrawContext* ctx, bool enabled) {
     ctx->stateDirty = true;
 }
 
+void n3ds_c3dSetFog(N3DSC3DDrawContext* ctx, bool enabled, uint32_t color) {
+    if (ctx == NULL || (ctx->fogEnabled == enabled && (!enabled || ctx->fogColor == color))) return;
+    n3ds_c3dFlush(ctx);
+    ctx->fogEnabled = enabled;
+    ctx->fogColor = color;
+    ctx->stateDirty = true;
+}
+
+void n3ds_c3dSetFx(N3DSC3DDrawContext* ctx, const N3DSC3DFx* fx) {
+    if (ctx == NULL || fx == NULL || memcmp(&ctx->fx, fx, sizeof(*fx)) == 0) return;
+    n3ds_c3dFlush(ctx);
+    ctx->fx = *fx;
+    ctx->stateDirty = true;
+}
+
 void n3ds_c3dSetAlphaTest(N3DSC3DDrawContext* ctx, bool enabled, GPU_TESTFUNC func, int ref) {
     if (ctx == NULL) return;
     if (ctx->alphaTestEnabled == enabled && ctx->alphaTestFunc == func &&
@@ -365,18 +508,8 @@ void n3ds_c3dSetTexFilter(N3DSC3DDrawContext* ctx, bool linear) {
     if (ctx != NULL) ctx->texFilter = linear && !ctx->forceNearest;
 }
 
-void n3ds_c3dFlush(N3DSC3DDrawContext* ctx) {
-    if (ctx == NULL || ctx->vertexCount == 0) return;
+void n3ds_c3dPrepareDraw(N3DSC3DDrawContext* ctx) {
     if (ctx->currentTexture == NULL) ctx->currentTexture = &ctx->whiteTex;
-    uint32_t drawVertexCount = ctx->vertexCount;
-    uint32_t commandSize, commandOffset;
-    GPUCMD_GetBuffer(NULL, &commandSize, &commandOffset);
-    if (ctx->finishDraws != NULL && commandSize - commandOffset < 0x1000u) {
-        ctx->vertexCount = 0;
-        ctx->finishDraws(ctx->finishDrawsUser);
-        ctx->vertexCount = drawVertexCount;
-    }
-    uint32_t firstVertex = ctx->streamVertexOffset;
     bool needStateUpload = ctx->stateDirty;
     bool needProjectionUpload = needStateUpload || ctx->projectionDirty;
     if (ctx->stateDirty) n3ds_c3dBindState(ctx);
@@ -407,17 +540,75 @@ void n3ds_c3dFlush(N3DSC3DDrawContext* ctx) {
         ctx->texelBiasHeight = tex->height;
         ctx->texelBiasNearest = nearest;
     }
-    if (ctx->batchIndexedQuads) {
-        uint32_t indexCount = drawVertexCount / 4u * 6u;
+}
+
+void n3ds_c3dDrawRange(
+    N3DSC3DDrawContext* ctx, uint32_t firstVertex, uint32_t vertexCount, bool indexedQuads) {
+    if (indexedQuads) {
+        uint32_t indexCount = vertexCount / 4u * 6u;
         uint32_t firstIndex = firstVertex / 4u * 6u;
         C3D_DrawElements(GPU_TRIANGLES, (int)indexCount, C3D_UNSIGNED_SHORT,
             ctx->quadIndexBuffer + firstIndex);
     } else {
-        C3D_DrawElements(GPU_TRIANGLES, (int)drawVertexCount, C3D_UNSIGNED_SHORT,
+        C3D_DrawElements(GPU_TRIANGLES, (int)vertexCount, C3D_UNSIGNED_SHORT,
             ctx->triangleIndexBuffer + firstVertex);
     }
+}
+
+void n3ds_c3dSetTexOffsets(N3DSC3DDrawContext* ctx, const float offsets[6]) {
+    if (ctx != NULL) n3ds_c3dUploadTexOffsets(ctx, offsets);
+}
+
+void n3ds_c3dFlush(N3DSC3DDrawContext* ctx) {
+    if (ctx == NULL || ctx->vertexCount == 0) return;
+    if (ctx->currentTexture == NULL) ctx->currentTexture = &ctx->whiteTex;
+    uint32_t drawVertexCount = ctx->vertexCount;
+    uint32_t commandSize, commandOffset;
+    GPUCMD_GetBuffer(NULL, &commandSize, &commandOffset);
+    if (ctx->finishDraws != NULL && commandSize - commandOffset < 0x1000u) {
+        ctx->vertexCount = 0;
+        ctx->finishDraws(ctx->finishDrawsUser);
+        ctx->vertexCount = drawVertexCount;
+    }
+    if (n3ds_c3dFxUsesGeometry(ctx->fx.kind) && n3ds_c3dFxFlush(ctx)) {
+        n3ds_c3dResetBatch(ctx);
+        return;
+    }
+    uint32_t firstVertex = ctx->streamVertexOffset;
+    n3ds_c3dPrepareDraw(ctx);
+    n3ds_c3dDrawRange(ctx, firstVertex, drawVertexCount, ctx->batchIndexedQuads);
     ctx->streamVertexOffset += drawVertexCount;
     n3ds_c3dResetBatch(ctx);
+}
+
+bool n3ds_c3dRing(N3DSC3DDrawContext* ctx, float centerX, float centerY, const float axes[4],
+    float inner, float outer, uint32_t color) {
+    if (ctx == NULL || !ctx->ringReady) return false;
+    n3ds_c3dAcquireFrame(ctx);
+    n3ds_c3dFlush(ctx);
+    uint32_t commandSize, commandOffset;
+    GPUCMD_GetBuffer(NULL, &commandSize, &commandOffset);
+    if (ctx->finishDraws != NULL && commandSize - commandOffset < 0x1000u)
+        ctx->finishDraws(ctx->finishDrawsUser);
+    if (ctx->stateDirty) n3ds_c3dBindState(ctx);
+    C3D_BindProgram(&ctx->ringProg);
+    C3D_SetAttrInfo(&ctx->ringAttrInfo);
+    C3D_SetBufInfo(&ctx->ringBufInfo);
+    C3D_TexBind(0, &ctx->whiteTex);
+    ctx->boundTexture = &ctx->whiteTex;
+    ctx->boundTextureState = ctx->whiteTex;
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, ctx->uLocRingProjection, &ctx->projection);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocRingCenter, centerX, centerY, 0.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocRingAxes, axes[0], axes[1], axes[2], axes[3]);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocRingRadii, inner, outer - inner, 0.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, ctx->uLocRingColor, (float)(color & 0xFFu) / 255.0f,
+        (float)((color >> 8) & 0xFFu) / 255.0f, (float)((color >> 16) & 0xFFu) / 255.0f,
+        (float)((color >> 24) & 0xFFu) / 255.0f);
+    C3D_DrawArrays(GPU_TRIANGLE_STRIP, 0, ctx->ringVertexCount);
+    ctx->stateDirty = true;
+    ctx->bufferDirty = true;
+    ctx->projectionDirty = true;
+    return true;
 }
 
 void n3ds_c3dInvalidateTexture(N3DSC3DDrawContext* ctx, C3D_Tex* tex) {
@@ -431,6 +622,7 @@ void n3ds_c3dInvalidateTexture(N3DSC3DDrawContext* ctx, C3D_Tex* tex) {
 
 void n3ds_c3dFrameSplit(N3DSC3DDrawContext* ctx) {
     if (ctx != NULL) {
+        n3ds_c3dAcquireFrame(ctx);
         n3ds_c3dFlushSubmitRange(ctx);
         ctx->boundTexture = NULL;
         ctx->bufferDirty = true;

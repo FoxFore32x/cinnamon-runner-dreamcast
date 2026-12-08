@@ -32,6 +32,7 @@
 #define N3DS_BOTTOM_SCREEN_WIDTH 320
 #define N3DS_BOTTOM_SCREEN_HEIGHT 240
 #define N3DS_SDMC_ROOT "sdmc:/3ds/cinnamon"
+#define N3DS_SAVE_ROOT N3DS_SDMC_ROOT "/saves"
 #define N3DS_ROMFS_DATA_WIN_PATH "romfs:/data.win"
 
 static int32_t gN3DSGameScreenWidth = N3DS_TOP_SCREEN_WIDTH;
@@ -67,6 +68,46 @@ static void n3ds_appSyncMappedKeyboard(
 }
 
 u32 __stacksize__ = 2u * 1024u * 1024u;
+
+extern char* fake_heap_start;
+extern char* fake_heap_end;
+extern u32 __ctru_heap;
+extern u32 __ctru_heap_size;
+extern u32 __ctru_linear_heap;
+extern u32 __ctru_linear_heap_size;
+
+// this is just a little test to see if the 3ds shits itself if you steal 20mb from the main heap and give it to linear
+// IT DOESNT SHIT ITSELF 
+// this used to be a stupidly unnecessary method but its good now i swear
+void __system_allocateHeaps(void) {
+    Handle reslimit = 0;
+    if (R_FAILED(svcGetResourceLimit(&reslimit, CUR_PROCESS_HANDLE))) svcBreak(USERBREAK_PANIC);
+    s64 maxCommit = 0;
+    s64 currentCommit = 0;
+    ResourceLimitType reslimitType = RESLIMIT_COMMIT;
+    svcGetResourceLimitLimitValues(&maxCommit, reslimit, &reslimitType, 1);
+    svcGetResourceLimitCurrentValues(&currentCommit, reslimit, &reslimitType, 1);
+    svcCloseHandle(reslimit);
+
+    u32 remaining = (u32) (maxCommit - currentCommit) & ~0xFFFu;
+    u32 linearSize = remaining > N3DS_OLD3DS_APP_MEMORY_CAP_BYTES
+        ? N3DS_NEW3DS_LINEAR_HEAP_BYTES
+        : N3DS_OLD3DS_LINEAR_HEAP_BYTES;
+    u32 maxLinearSize = remaining > 2u * N3DS_MIN_MAIN_HEAP_BYTES
+        ? remaining - N3DS_MIN_MAIN_HEAP_BYTES
+        : remaining / 2u;
+    if (linearSize > maxLinearSize) linearSize = maxLinearSize;
+    linearSize &= ~0xFFFu;
+    u32 heapSize = remaining - linearSize;
+
+    __ctru_heap_size = heapSize;
+    __ctru_linear_heap_size = linearSize;
+    if (R_FAILED(svcControlMemory(&__ctru_heap, OS_HEAP_AREA_BEGIN, 0, heapSize, MEMOP_ALLOC, MEMPERM_READ | MEMPERM_WRITE))) svcBreak(USERBREAK_PANIC);
+    if (R_FAILED(svcControlMemory(&__ctru_linear_heap, 0, 0, linearSize, MEMOP_ALLOC_LINEAR, MEMPERM_READ | MEMPERM_WRITE))) svcBreak(USERBREAK_PANIC);
+    mappableInit(OS_MAP_AREA_BEGIN, OS_MAP_AREA_END);
+    fake_heap_start = (char*) __ctru_heap;
+    fake_heap_end = fake_heap_start + heapSize;
+}
 
 static char gN3DSDataWinStatusLine[128] = "Looking for data.win";
 
@@ -361,6 +402,31 @@ static char* n3ds_appResolveGamePath(
     return outPath;
 }
 
+static void n3ds_appGameSavePath(const Gen8* gen8, char* path, size_t size) {
+    const char* gameName = gen8->name != NULL && gen8->name[0] != '\0'
+        ? gen8->name : gen8->displayName;
+    const char* title = gen8->displayName;
+    if (title != NULL && (strcmp(title, "DELTARUNE") == 0 ||
+        strncmp(title, "DELTARUNE Chapter ", 18) == 0)) {
+        gameName = "DELTARUNE";
+    }
+
+    char folder[256];
+    size_t length = 0;
+    if (gameName != NULL) {
+        for (const unsigned char* p = (const unsigned char*)gameName;
+            *p != '\0' && length < sizeof(folder) - 1; ++p) {
+            unsigned char c = *p;
+            if (c < 32 || strchr("\\/:*?\"<>|", c) != NULL) c = '_';
+            folder[length++] = (char)c;
+        }
+    }
+    while (length > 0 && (folder[length - 1] == ' ' || folder[length - 1] == '.'))
+        --length;
+    folder[length] = '\0';
+    snprintf(path, size, "%s/%s", N3DS_SAVE_ROOT, length > 0 ? folder : "game");
+}
+
 static void n3ds_sessionDestroy(N3DSGameSession* session) {
     if (session == NULL) return;
     if (session->audioSystem != NULL) session->audioSystem->vtable->destroy(session->audioSystem);
@@ -435,12 +501,16 @@ static bool n3ds_sessionLoad(N3DSGameSession* session, const char* dataWinPath, 
     const char* gameName = session->dataWin->gen8.displayName;
     n3ds_loadSetGameName(&loadingScreen, gameName);
     n3ds_loadSet(&loadingScreen, "Creating filesystem...", 1, 1);
-    const char* saveRoot =
-        strncmp(session->gameRoot, "romfs:", 6) == 0 ? N3DS_SDMC_ROOT : session->gameRoot;
+    char saveRoot[512];
+    n3ds_appGameSavePath(&session->dataWin->gen8, saveRoot, sizeof(saveRoot));
     session->fileSystem = (FileSystem*)n3ds_fsCreate(session->gameRoot, saveRoot);
 
     n3ds_loadSet(&loadingScreen, "Creating audio...", 1, 1);
     session->audioSystem = (AudioSystem*)n3ds_audioCreate();
+    n3ds_audioSetSoundBankStreaming((N3DSAudioSystem*)session->audioSystem,
+        settings->soundBankStreaming == N3DS_TOGGLE_AUTO ? !n3ds_isNew3DSMode()
+                                                         : settings->soundBankStreaming == N3DS_TOGGLE_ON);
+    n3ds_audioSetMusicCaching((N3DSAudioSystem*)session->audioSystem, settings->cacheMusic != 0);
 
     session->audioSystem->vtable->init(session->audioSystem, session->dataWin, session->fileSystem);
     n3ds_audioSetOutputGain((N3DSAudioSystem*)session->audioSystem,
@@ -585,10 +655,23 @@ static void n3ds_appPlaytimeHook(APT_HookType hook, void* context) {
     else n3ds_appResumePlaytime(app);
 }
 
+extern gxCmdQueue_s __C3D_Context;
+
+static void n3ds_appGrowGxQueue(void) {
+    gxCmdQueue_s* queue = &__C3D_Context;
+    if (queue->entries == NULL || queue->maxEntries != 32u || queue->numEntries != 0u) return;
+    gxCmdEntry_s* grown = (gxCmdEntry_s*)malloc(sizeof(gxCmdEntry_s) * N3DS_GX_QUEUE_ENTRIES);
+    if (grown == NULL) return;
+    free(queue->entries);
+    queue->entries = grown;
+    queue->maxEntries = N3DS_GX_QUEUE_ENTRIES;
+}
+
 static bool n3ds_appInitCitro(void) {
     bool citroReady = false;
     bool c3dInitialized = C3D_Init(N3DS_C3D_COMMAND_BUFFER_SIZE);
     if (c3dInitialized) {
+        n3ds_appGrowGxQueue();
         citroReady = C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
         if (citroReady) C2D_Prepare();
     }
@@ -660,15 +743,15 @@ static void n3ds_appBeginFrame(N3DSApplication* app, Runner* runner, N3DSOverlay
             now = svcGetSystemTick();
         }
     }
-    C3D_FrameBegin(0);
     timing->frameStartTick = svcGetSystemTick();
     u64 deltaTicks = app->lastFrameStartTick != 0u &&
         timing->frameStartTick >= app->lastFrameStartTick
         ? timing->frameStartTick - app->lastFrameStartTick
         : period;
     runner->deltaTime = (GMLReal)((double)deltaTicks * 1000000.0 / (double)SYSCLOCK_ARM11);
+    timing->frameIntervalTicks = deltaTicks;
     app->lastFrameStartTick = timing->frameStartTick;
-    C3D_beginDrawFrame(app->session.renderer);
+    C3D_deferDrawFrame(app->session.renderer);
     timing->workStartTick = svcGetSystemTick();
 }
 
@@ -710,6 +793,8 @@ static void n3ds_appStepFrame(
     timing->stepStartTick = app->debugMonitorVisible ? svcGetSystemTick() : 0u;
     Runner_step(runner);
     timing->stepEndTick = app->debugMonitorVisible ? svcGetSystemTick() : 0u;
+    if (app->debugMonitorVisible)
+        timing->stepStartTick += C3D_getFrameGpuTimings(renderer).frameWaitTicks;
     C3D_syncRoom(renderer, runner->currentRoomIndex);
     timing->audioStartTick = app->debugMonitorVisible ? svcGetSystemTick() : 0u;
     runner->audioSystem->vtable->update(
@@ -719,6 +804,7 @@ static void n3ds_appStepFrame(
 
 static void n3ds_appDrawFrame(N3DSApplication* app, Runner* runner, Renderer* renderer,
     const Gen8* gen8, N3DSOverlayTimings* timing) {
+    C3D_acquireDrawFrame(renderer);
     if (!runner->appSurfaceEnabled) {
         runner->applicationWidth = gN3DSGameScreenWidth;
         runner->applicationHeight = N3DS_TOP_SCREEN_HEIGHT;
@@ -831,6 +917,12 @@ static bool n3ds_appRunFrame(N3DSApplication* app) {
 #endif
     n3ds_appStepFrame(app, runner, renderer, &timing);
     n3ds_appDrawFrame(app, runner, renderer, gen8, &timing);
+    if (app->debugMonitorVisible) {
+        N3DSFrameGpuTimings gpuTimings = C3D_getFrameGpuTimings(renderer);
+        timing.workStartTick += gpuTimings.frameWaitTicks;
+        timing.gpuWaitTicks = gpuTimings.frameWaitTicks;
+        timing.previousGpuMs = gpuTimings.previousGpuMs;
+    }
     n3ds_appDrawFrameOverlay(app, runner, renderer, &timing);
     n3ds_appPresentFrame(runner, renderer);
 
@@ -870,7 +962,34 @@ int main(int argc, char** argv) {
     logSetEnabled(app.settings.debugLogEnabled);
     logInit();
     app.citroReady = n3ds_appInitCitro();
-    if (!n3ds_appLoadInitialGame(&app, argc, argv)) {
+
+    //check if forwarder data exists then get it and delete it
+    FILE* fwd = fopen("sdmc:/3ds/cinnamon/cinnamon_forwarder.txt", "r");
+    bool ForwarderLoaded = false;
+    if (fwd){
+        fseek(fwd, 0, SEEK_END);
+        long size = ftell(fwd);
+        fseek(fwd, 0, SEEK_SET);
+        char* buffer = (char*)malloc(size + 1);
+
+        fread(buffer, 1, size, fwd);
+        buffer[size] = '\0';
+        buffer[strcspn(buffer, "\r\n")] = '\0';
+        
+        fclose(fwd);
+        remove("sdmc:/3ds/cinnamon/cinnamon_forwarder.txt");
+    
+        if (!n3ds_sessionLoad(&app.session, (const char*)buffer, argv, &app.settings, app.citroReady)){
+            aptUnhook(&app.playtimeHook);
+            n3ds_appShutdown(app.citroReady);
+            return 1;
+        }
+
+        ForwarderLoaded = true;
+        free(buffer);
+    }
+        
+    if (!ForwarderLoaded && !n3ds_appLoadInitialGame(&app, argc, argv)) {
         aptUnhook(&app.playtimeHook);
         n3ds_appShutdown(app.citroReady);
         return 1;

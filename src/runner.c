@@ -12,6 +12,7 @@
 #include "fmod/fmod.h"
 #ifdef PLATFORM_3DS
 #include "3ds/3ds_renderer.h"
+#include "nativeScripts/native_scripts.h"
 #endif
 
 #include <stdint.h>
@@ -420,6 +421,11 @@ static void Runner_executeResolvedEvent(Runner* runner, Instance* instance, Inst
     if (isEventBlockedByPendingRoom(runner, instance, eventType) || runner->shouldExit)
         return;
 
+#ifdef PLATFORM_3DS
+    if (NativeChapter2Battleback_shouldSkipEvent(runner, instance, eventType, eventSubtype))
+        return;
+#endif
+
     VMContext* vm = runner->vmContext;
     bool savedActionRelativeFlag = vm->actionRelativeFlag;
 
@@ -719,14 +725,14 @@ static void fireDrawSubtype(Runner* runner, Drawable* drawables, int32_t drawabl
         Instance* inst = d->instance;
         if (!inst->active || !inst->visible)
             continue;
-        if (d->layerOrder != 0) {
-            RuntimeLayer* layer = Runner_findRuntimeLayerById(runner, inst->layer);
-            if (layer == nullptr || !layer->visible) continue;
-        }
 
         int32_t ownerObjectIndex = -1;
         int32_t codeId = ResolvedEventTable_lookup(&runner->eventTable, inst->objectIndex, slot, &ownerObjectIndex);
         if (0 > codeId) continue;
+        if (d->layerOrder != 0) {
+            RuntimeLayer* layer = Runner_findRuntimeLayerById(runner, inst->layer);
+            if (layer == nullptr || !layer->visible) continue;
+        }
         int32_t previousShader = Runner_pushLayerShader(runner, inst->layer);
         Runner_executeResolvedEvent(runner, inst, nullptr, EVENT_DRAW, subtype, codeId, ownerObjectIndex);
         Runner_popLayerShader(runner, previousShader);
@@ -775,6 +781,8 @@ void Runner_drawTileLayer(Runner* runner, RoomLayerTilesData* data, float layerO
         endX = (uint32_t)fmax(0.0, fmin((double)data->tilesX, right));
         endY = (uint32_t)fmax(0.0, fmin((double)data->tilesY, bottom));
     }
+    if (C3D_drawPackedTilemap(runner->renderer, data, tileset, firstX, firstY,
+            endX, endY, layerOffsetX, layerOffsetY)) return;
 #endif
     for (uint32_t ty = firstY; ty < endY; ty++) {
         for (uint32_t tx = firstX; tx < endX; tx++) {
@@ -827,8 +835,19 @@ static void refreshDrawableLayerOrder(Runner* runner, Drawable* d) {
     RuntimeLayer* layer = Runner_findRuntimeLayerById(runner, layerId);
     d->layerOrder = layer == nullptr ? 0 : layer->drawOrder;
     if (layer == nullptr) return;
+    int32_t kidnamedvariable = d->elementOrder;
     d->elementOrder = -1;
     if (d->type == DRAWABLE_INSTANCE) {
+        // this kind of element list thing doesnt look like it changes much between frames
+        // this looks like a job for the lazy genius gimmick!
+        int32_t elementCount = (int32_t) arrlen(layer->elements);
+        if (kidnamedvariable >= 0 && elementCount > kidnamedvariable) {
+            RuntimeLayerElement* el = &layer->elements[kidnamedvariable];
+            if (el->type == RuntimeLayerElementType_Instance && (uint32_t) el->instanceId == d->instance->instanceId) {
+                d->elementOrder = kidnamedvariable;
+                return;
+            }
+        }
         repeat(arrlen(layer->elements), i) {
             RuntimeLayerElement* el = &layer->elements[i];
             if (el->type == RuntimeLayerElementType_Instance && (uint32_t) el->instanceId == d->instance->instanceId) {
@@ -938,19 +957,31 @@ static void rebuildDrawableCacheIfDirty(Runner* runner) {
     }
 }
 
-void Runner_drawInstance(Runner* runner, Instance* inst) {
+static void drawInstance(Runner* runner, Instance* inst, bool hideDefaultDraw) {
     if (runner->drawEnabled) {
         int32_t ownerObjectIndex = -1;
         int32_t codeId = findEventCodeIdAndOwner(runner, inst->objectIndex, EVENT_DRAW, DRAW_NORMAL, &ownerObjectIndex);
-        if (codeId >= 0)
+        if (codeId >= 0) {
+#ifdef PLATFORM_3DS
+            if (hideDefaultDraw &&
+                NativeChapter2Battleback_isPausedObject(runner->vmContext, inst->objectIndex))
+                return;
+#endif
             Runner_executeResolvedEvent(runner, inst, nullptr, EVENT_DRAW, DRAW_NORMAL, codeId, ownerObjectIndex);
-        else if (runner->renderer != nullptr)
+        } else if (!hideDefaultDraw && runner->renderer != nullptr)
             Renderer_drawSelf(runner->renderer, inst);
     }
 }
 
+void Runner_drawInstance(Runner* runner, Instance* inst) {
+    drawInstance(runner, inst, false);
+}
+
+void VM_surfacePixelCacheClear(void);
+
 void Runner_draw(Runner* runner) {
     Room* room = runner->currentRoom;
+    VM_surfacePixelCacheClear();
 
     rebuildDrawableCacheIfDirty(runner);
     int32_t drawableCount = (int32_t) arrlen(runner->cachedDrawables);
@@ -960,6 +991,12 @@ void Runner_draw(Runner* runner) {
         drawGMS1Backgrounds(runner, false);
 
     fireDrawSubtype(runner, runner->cachedDrawables, drawableCount, DRAW_BEGIN);
+
+    int32_t opaqueDepth = INT32_MAX;
+#ifdef PLATFORM_3DS
+    if (!NativeBattleback_getOpaqueDepth(runner, &opaqueDepth))
+        NativeChapter2Battleback_getOpaqueDepth(runner, &opaqueDepth);
+#endif
 
     // Draw interleaved tiles and instances
     int32_t i = 0;
@@ -1058,7 +1095,7 @@ void Runner_draw(Runner* runner) {
             if (!inst->active || !inst->visible || inst->sequenceControlled) continue;
 
             int32_t previousShader = Runner_pushLayerShader(runner, inst->layer);
-            Runner_drawInstance(runner, inst);
+            drawInstance(runner, inst, d->depth > opaqueDepth);
             Runner_popLayerShader(runner, previousShader);
         } else if (d->type == DRAWABLE_PARTICLE_SYSTEM) {
             // Filtered at draw time, like instance visibility: part_system_automatic_draw can be
@@ -1068,8 +1105,24 @@ void Runner_draw(Runner* runner) {
             Particles_drawSystem(runner, d->particleSystemId);
         } else if (d->type == DRAWABLE_LAYER) {
             // Re-resolve every iteration: a previous instance's Draw event may have called layer_create/layer_destroy and reallocated runner->runtimeLayers.
-            RuntimeLayer* runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
+            int32_t layerId = d->runtimeLayerId;
+            RuntimeLayer* runtimeLayer = Runner_findRuntimeLayerById(runner, layerId);
             if (runtimeLayer == nullptr || !runtimeLayer->visible) continue;
+            // Only suppress engine-owned drawing; a custom Draw may still update game state.
+            bool covered = d->depth > opaqueDepth && runtimeLayer->shaderIndex == -1 &&
+                runtimeLayer->beginScript < 0 && runtimeLayer->endScript < 0;
+            if (covered) {
+                bool hasInstancesOrSequences = false;
+                for (size_t j = 0; j < arrlenu(runtimeLayer->elements); ++j) {
+                    RuntimeLayerElement* el = &runtimeLayer->elements[j];
+                    if (el->type == RuntimeLayerElementType_Instance ||
+                        (el->type == RuntimeLayerElementType_Sequence && el->visible)) {
+                        hasInstancesOrSequences = true;
+                        break;
+                    }
+                }
+                if (!hasInstancesOrSequences) continue;
+            }
             int32_t previousShader = Runner_pushLayerShader(runner, (int32_t) runtimeLayer->id);
             VMContext* ctx = runner->vmContext;
 
@@ -1087,7 +1140,7 @@ void Runner_draw(Runner* runner) {
                 );
             }
 
-            runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
+            runtimeLayer = Runner_findRuntimeLayerById(runner, layerId);
             if (runtimeLayer == nullptr) {
                 Runner_popLayerShader(runner, previousShader);
                 continue;
@@ -1097,15 +1150,14 @@ void Runner_draw(Runner* runner) {
 
             size_t instanceElementCount = arrlenu(runtimeLayer->elements);
             repeat(instanceElementCount, j) {
-                runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
                 if (runtimeLayer == nullptr || (size_t) j >= arrlenu(runtimeLayer->elements)) break;
                 RuntimeLayerElement* el = &runtimeLayer->elements[j];
                 if (el->type != RuntimeLayerElementType_Instance) continue;
                 Instance* inst = hmget(runner->instancesById, el->instanceId);
                 if (inst == nullptr || !inst->active || !inst->visible || inst->destroyed || inst->sequenceControlled) continue;
-                Runner_drawInstance(runner, inst);
+                drawInstance(runner, inst, covered);
+                runtimeLayer = Runner_findRuntimeLayerById(runner, layerId);
             }
-            runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
             if (runtimeLayer == nullptr) {
                 Runner_popLayerShader(runner, previousShader);
                 continue;
@@ -1117,11 +1169,15 @@ void Runner_draw(Runner* runner) {
                 float roomH = (float) runner->currentRoom->height;
                 size_t elementCount = arrlenu(runtimeLayer->elements);
                 repeat(elementCount, j) {
-                    runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
                     if (runtimeLayer == nullptr || (size_t)j >= arrlenu(runtimeLayer->elements)) break;
                     RuntimeLayerElement* layerElement = &runtimeLayer->elements[j];
                     if (layerElement->type == RuntimeLayerElementType_Sequence) {
-                        if (layerElement->visible) Sequence_draw(layerElement->sequenceElement);
+                        if (layerElement->visible) {
+                            Sequence_draw(layerElement->sequenceElement);
+                            runtimeLayer = Runner_findRuntimeLayerById(runner, layerId);
+                        }
+                    } else if (covered) {
+                        continue;
                     } else if (layerElement->type == RuntimeLayerElementType_Background && layerElement->backgroundElement != nullptr) {
                         renderBackgroundElement(runner, layerElement->backgroundElement, roomW, roomH, layerOffsetX, layerOffsetY);
                     } else if (layerElement->type == RuntimeLayerElementType_Tile && layerElement->tileElement != nullptr && layerElement->tileElementOwned) {
@@ -1132,31 +1188,32 @@ void Runner_draw(Runner* runner) {
                     }
                 }
             }
+            if (runtimeLayer == nullptr) {
+                Runner_popLayerShader(runner, previousShader);
+                continue;
+            }
 
             // Everything after this point is static/parsed layers from the Room itself
-            RoomLayer* parsedLayer = Runner_findRoomLayerById(runner->currentRoom, (int32_t) runtimeLayer->id);
+            RoomLayer* parsedLayer = covered ? nullptr : Runner_findRoomLayerById(runner->currentRoom, (int32_t) runtimeLayer->id);
             if (parsedLayer != nullptr && parsedLayer->type == RoomLayerType_Assets) {
                 RoomLayerAssetsData* data = parsedLayer->assetsData;
                 size_t tileElementCount = arrlenu(runtimeLayer->elements);
+                size_t nextTileElement = 0;
                 repeat(data->legacyTileCount, j) {
                     if (runner->renderer != nullptr) {
                         RoomTile* tile = &data->legacyTiles[j];
-#ifdef PLATFORM_3DS
-                        ptrdiff_t cullLayerIdx = hmgeti(runner->tileLayerMap, tile->tileDepth);
-                        float cullOffsetX = cullLayerIdx >= 0 ? runner->tileLayerMap[cullLayerIdx].value.offsetX : 0.0f;
-                        float cullOffsetY = cullLayerIdx >= 0 ? runner->tileLayerMap[cullLayerIdx].value.offsetY : 0.0f;
-                        if (!C3D_roomTileVisible(runner->renderer, tile, cullOffsetX, cullOffsetY)) continue;
-#endif
-                        // Find the matching RuntimeLayerElement so we can honor per-element visibility
                         RuntimeLayerElement* tileEl = nullptr;
-                        repeat(tileElementCount, k) {
-                            RuntimeLayerElement* candidate = &runtimeLayer->elements[k];
-                            if (candidate->type == RuntimeLayerElementType_Tile && candidate->tileElement == tile) {
-                                tileEl = candidate;
+                        while (nextTileElement < tileElementCount) {
+                            RuntimeLayerElement* candidate = &runtimeLayer->elements[nextTileElement];
+                            if (candidate->type == RuntimeLayerElementType_Tile && !candidate->tileElementOwned) {
+                                if (candidate->tileElement == tile) {
+                                    tileEl = candidate;
+                                    ++nextTileElement;
+                                }
                                 break;
                             }
+                            ++nextTileElement;
                         }
-                        if (tileEl != nullptr && !tileEl->visible) continue;
                         // Check if this tile's layer is hidden via tile_layer_hide()
                         ptrdiff_t layerIdx = hmgeti(runner->tileLayerMap, tile->tileDepth);
                         if (layerIdx >= 0 && !runner->tileLayerMap[layerIdx].value.visible) continue;
@@ -1165,6 +1222,20 @@ void Runner_draw(Runner* runner) {
                             offsetX = runner->tileLayerMap[layerIdx].value.offsetX;
                             offsetY = runner->tileLayerMap[layerIdx].value.offsetY;
                         }
+#ifdef PLATFORM_3DS
+                        if (!C3D_roomTileVisible(runner->renderer, tile, offsetX, offsetY)) continue;
+#endif
+                        if (tileEl == nullptr) {
+                            repeat(tileElementCount, k) {
+                                RuntimeLayerElement* candidate = &runtimeLayer->elements[k];
+                                if (candidate->type == RuntimeLayerElementType_Tile && candidate->tileElement == tile) {
+                                    tileEl = candidate;
+                                    nextTileElement = (size_t)k + 1;
+                                    break;
+                                }
+                            }
+                        }
+                        if (tileEl != nullptr && !tileEl->visible) continue;
 
 #ifdef ENABLE_VM_TRACING
                         // Trace tile drawing if requested
@@ -1192,9 +1263,13 @@ void Runner_draw(Runner* runner) {
                         }
 #endif
 
-                        RoomTile runtimeTile = *tile;
-                        if (tileEl != nullptr) runtimeTile.alpha = tileEl->alpha;
-                        Renderer_drawTile(runner->renderer, &runtimeTile, offsetX, offsetY);
+                        if (tileEl != nullptr && tileEl->alpha != tile->alpha) {
+                            RoomTile runtimeTile = *tile;
+                            runtimeTile.alpha = tileEl->alpha;
+                            Renderer_drawTile(runner->renderer, &runtimeTile, offsetX, offsetY);
+                        } else {
+                            Renderer_drawTile(runner->renderer, tile, offsetX, offsetY);
+                        }
                     }
                 }
 
@@ -1210,7 +1285,7 @@ void Runner_draw(Runner* runner) {
             }
 
             // Sprite elements can be moved from parsed layers to dynamic layers at runtime.
-            if (runner->renderer != nullptr) {
+            if (!covered && runner->renderer != nullptr) {
                 repeat(arrlenu(runtimeLayer->elements), j) {
                     RuntimeLayerElement* el = &runtimeLayer->elements[j];
                     if (!el->visible || el->type != RuntimeLayerElementType_Sprite || el->spriteElement == nullptr) continue;
@@ -2354,6 +2429,7 @@ void Runner_reset(Runner* runner) {
     runner->cursorSprite = -1;
     runner->cursorSpriteSubimage = 0;
     runner->gameStartFired = false;
+    runner->gamepadDiscoveryPending = true;
     runner->gameSpeedOverride = 0.0;
     runner->currentRoomIndex = -1;
     runner->currentRoomOrderPosition = -1;
@@ -2482,10 +2558,12 @@ static void populateObjectsWithAnyEventOfType(Runner* runner) {
             repeat(entryCount, i) {
                 int32_t obj = entries[i].concreteObjectId;
                 if (obj < 0 || obj >= objectCount) continue;
-                if (seen[obj]) continue;
                 seen[obj] = 1;
-                arrput(runner->objectsWithAnyEventOfType[t], obj);
             }
+        }
+        // welcome to qsort brother PLEASE GOD work this time if you dont im killing myself
+        repeat(objectCount, obj) {
+            if (seen[obj]) arrput(runner->objectsWithAnyEventOfType[t], (int32_t) obj);
         }
     }
 
@@ -2745,6 +2823,7 @@ Instance* Runner_createStruct(Runner* runner) {
     s->structRegistryIndex = (int32_t) arrlen(runner->structInstances);
     arrput(runner->structInstances, s);
     s->refCount = 1;
+    runner->structsCreatedSinceSweep++;
     return s;
 }
 
@@ -2982,10 +3061,15 @@ RuntimeLayer* Runner_findRuntimeLayerByName(Runner* runner, char* name) {
 }
 
 RuntimeLayer* Runner_findRuntimeLayerById(Runner* runner, int32_t id) {
+    static size_t yoinky = 0;
     size_t count = arrlenu(runner->runtimeLayers);
+    if (count > yoinky && (int32_t) runner->runtimeLayers[yoinky].id == id)
+        return &runner->runtimeLayers[yoinky];
     repeat(count, i) {
-        if ((int32_t) runner->runtimeLayers[i].id == id)
+        if ((int32_t) runner->runtimeLayers[i].id == id) {
+            yoinky = i;
             return &runner->runtimeLayers[i];
+        }
     }
     return nullptr;
 }
@@ -3114,6 +3198,7 @@ void Runner_removeInstanceLayerElement(Runner* runner, int32_t instanceId) {
 // Reaps GML structs whose only remaining ref is the structInstances registry's implicit +1.
 // Walks backward so that swap-remove of dead entries doesn't disturb the indexes of entries we haven't visited yet.
 static void Runner_sweepDeadStructs(Runner* runner) {
+    runner->structsCreatedSinceSweep = 0;
     int32_t count = (int32_t) arrlen(runner->structInstances);
     for (int32_t i = count - 1; i >= 0; i--) {
         Instance* s = runner->structInstances[i];
@@ -3137,6 +3222,58 @@ static void Runner_sweepDeadStructs(Runner* runner) {
         s->refCount = 0; // drop the registry's ref; we are about to free
         Instance_free(s);
     }
+}
+
+static void addStructInUse(Instance*** inUse, Instance* inst) {
+    if (inst != nullptr && inst->objectIndex == STRUCT_OBJECT_INDEX) arrput(*inUse, inst);
+}
+
+void Runner_freeReleasedStructs(Runner* runner, Instance* calleeSelf, Instance* calleeOther) {
+    VMContext* ctx = runner->vmContext;
+    static Instance** inUse = nullptr;
+    arrsetlen(inUse, 0);
+    addStructInUse(&inUse, calleeSelf);
+    addStructInUse(&inUse, calleeOther);
+    for (CallFrame* frame = ctx->currentCallFrame; frame != nullptr; frame = frame->parent) {
+        addStructInUse(&inUse, frame->self);
+        addStructInUse(&inUse, frame->other);
+        addStructInUse(&inUse, frame->initialSelf);
+        addStructInUse(&inUse, frame->initialOther);
+    }
+    for (EnvFrame* env = ctx->envStack; env != nullptr; env = env->parent) {
+        addStructInUse(&inUse, env->savedInstance);
+        addStructInUse(&inUse, env->savedOtherInstance);
+    }
+    repeat(ctx->stack.top, i) {
+        if (ctx->stack.slots[i].type == RVALUE_STRUCT) addStructInUse(&inUse, ctx->stack.slots[i].structInst);
+    }
+
+    for (ptrdiff_t n = 0; arrlen(gReleasedStructIds) > n; n++) {
+        ptrdiff_t at = hmgeti(runner->instancesById, gReleasedStructIds[n]);
+        if (0 > at) continue;
+        Instance* s = runner->instancesById[at].value;
+        if (s->objectIndex != STRUCT_OBJECT_INDEX || s->refCount != 1 || s->pinned || 0 > s->structRegistryIndex) continue;
+        bool used = false;
+        repeat(arrlen(inUse), k) {
+            if (inUse[k] == s) { used = true; break; }
+        }
+        if (used) continue;
+
+        hmdel(runner->instancesById, s->instanceId);
+        int32_t idx = s->structRegistryIndex;
+        int32_t lastIdx = (int32_t) arrlen(runner->structInstances) - 1;
+        if (idx != lastIdx) {
+            Instance* moved = runner->structInstances[lastIdx];
+            runner->structInstances[idx] = moved;
+            moved->structRegistryIndex = idx;
+        }
+        arrpop(runner->structInstances);
+        s->structRegistryIndex = -1;
+        s->refCount = 0;
+        Instance_free(s);
+    }
+    arrsetlen(gReleasedStructIds, 0);
+    gTrackReleasedStructs = false;
 }
 
 void Runner_cleanupDestroyedInstances(Runner* runner) {
@@ -3727,6 +3864,14 @@ static int sortInstancesByObjectIndexThenInstanceIdAscending(const void* element
     return 0;
 }
 
+// the collision snapshots seem to already be in order?  check that before paying for a qsort lol
+static bool instancesSortedByObjectIndexThenInstanceId(Instance** instances, int32_t count) {
+    for (int32_t i = 1; count > i; i++) {
+        if (sortInstancesByObjectIndexThenInstanceIdAscending(&instances[i - 1], &instances[i]) > 0) return false;
+    }
+    return true;
+}
+
 static int compareIntsAscending(const void* a, const void* b) {
     int32_t ia = *(const int32_t*)a;
     int32_t ib = *(const int32_t*)b;
@@ -3744,7 +3889,14 @@ static void dispatchCollisionEvents(Runner* runner) {
     // Copy and sort by ascending object index so collision dispatch order matches the native runner's slot-index order.
     int32_t* selfObjects = (int32_t*)safeMalloc((size_t)selfObjCount * sizeof(int32_t));
     memcpy(selfObjects, allSelfObjects, (size_t)selfObjCount * sizeof(int32_t));
-    qsort(selfObjects, (size_t)selfObjCount, sizeof(int32_t), compareIntsAscending);
+    // populateobjects already does most of the work and makes the list ascending so this qsort is stupid probably
+    bool selfObjectsSorted = true;
+    // FUCKING PLEASE
+    for (int32_t i = 1; selfObjCount > i; i++) {
+        if (selfObjects[i - 1] > selfObjects[i]) { selfObjectsSorted = false; break; }
+    }
+    if (!selfObjectsSorted)
+        qsort(selfObjects, (size_t)selfObjCount, sizeof(int32_t), compareIntsAscending);
 
     repeat(selfObjCount, soIdx) {
         int32_t selfObjIdx = selfObjects[soIdx];
@@ -3778,7 +3930,8 @@ static void dispatchCollisionEvents(Runner* runner) {
                 int32_t snapEnd = (int32_t) arrlen(runner->instanceSnapshots);
 
                 // The YoYo Runner sorts it by the object index THEN by the instanceId
-                qsort(runner->instanceSnapshots + snapBase, snapEnd - snapBase, sizeof(Instance*), sortInstancesByObjectIndexThenInstanceIdAscending);
+                if (!instancesSortedByObjectIndexThenInstanceId(runner->instanceSnapshots + snapBase, snapEnd - snapBase))
+                    qsort(runner->instanceSnapshots + snapBase, snapEnd - snapBase, sizeof(Instance*), sortInstancesByObjectIndexThenInstanceIdAscending);
 
                 for (int32_t snapIdx = snapBase; snapEnd > snapIdx; snapIdx++) {
                     Instance* other = runner->instanceSnapshots[snapIdx];
@@ -4451,6 +4604,7 @@ static void dispatchSpriteMessages(Runner* runner, PendingSpriteMessage* pending
 }
 
 void Runner_step(Runner* runner) {
+    VM_surfacePixelCacheClear();
 #ifdef ENABLE_FMOD
     if (runner->audioSystem && runner->audioSystem->fmodSystem) {
         double seconds = (double) runner->deltaTime / 1000000;
@@ -4739,7 +4893,8 @@ void Runner_step(Runner* runner) {
     {
     for (int i = 0; MAX_GAMEPADS > i; i++) {
         GamepadSlot* slot = &runner->gamepads->slots[i];
-        if (slot->connected != slot->connectedPrev) {
+        if (slot->connected != slot->connectedPrev ||
+            (runner->gamepadDiscoveryPending && slot->connected)) {
             DsMapEntry* map = nullptr;
             arrput(runner->dsMapPool, map);
             int32_t mapId = arrlen(runner->dsMapPool) - 1;
@@ -4764,6 +4919,7 @@ void Runner_step(Runner* runner) {
             runner->asyncLoadMapId = -1;
         }
     }
+    runner->gamepadDiscoveryPending = false;
     }
 
     // Resolve a pending Xbox One account-picker request

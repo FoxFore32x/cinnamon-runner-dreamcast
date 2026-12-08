@@ -29,6 +29,26 @@ typedef struct {
     N3DSUV uv;
 } N3DSVertex;
 
+typedef enum {
+    N3DS_FX_NONE = 0,
+    N3DS_FX_FORCE_COLOUR,
+    N3DS_FX_SHADOW_BLEND,
+    N3DS_FX_FORCE_FULL_ALPHA,
+    N3DS_FX_COLOR_GRADE,
+    N3DS_FX_CRT,
+    N3DS_FX_UNDERWATER,
+    N3DS_FX_PINWHEEL,
+    N3DS_FX_MOTION_BLUR,
+    N3DS_FX_RADIAL_BLUR,
+    N3DS_FX_KIND_COUNT
+} N3DSFxKind;
+
+typedef struct {
+    uint8_t kind;
+    float params[4][4];
+    float grade[12];
+} N3DSC3DFx;
+
 typedef struct {
     DVLB_s* dvlb;
     shaderProgram_s shaderProg;
@@ -36,6 +56,18 @@ typedef struct {
     C3D_BufInfo bufInfo;
     int uLocProjection;
     int uLocTexelBias;
+    int uLocTexOff[3];
+    shaderProgram_s ringProg;
+    C3D_AttrInfo ringAttrInfo;
+    C3D_BufInfo ringBufInfo;
+    float* ringMesh;
+    uint16_t ringVertexCount;
+    bool ringReady;
+    int uLocRingProjection;
+    int uLocRingCenter;
+    int uLocRingAxes;
+    int uLocRingRadii;
+    int uLocRingColor;
     uint16_t texelBiasWidth;
     uint16_t texelBiasHeight;
     bool texelBiasNearest;
@@ -57,6 +89,8 @@ typedef struct {
     C3D_Tex boundTextureState;
     bool blendEnabled;
     bool premultiplyAlpha;
+    bool fogEnabled;
+    uint32_t fogColor;
     GPU_BLENDEQUATION blendColorEq;
     GPU_BLENDEQUATION blendAlphaEq;
     GPU_BLENDFACTOR blendSrcColor;
@@ -75,13 +109,20 @@ typedef struct {
     bool stateDirty;
     bool projectionDirty;
     bool frameActive;
+    bool framePending;
+    u64 frameWaitTicks;
+    float previousGpuMs;
     void (*finishDraws)(void* user);
     void* finishDrawsUser;
+    bool (*targetSize)(void* user, float* width, float* height);
+    N3DSC3DFx fx;
+    bool fxTevDirty;
 } N3DSC3DDrawContext;
 
 bool n3ds_c3dInit(N3DSC3DDrawContext* ctx, uint32_t maxQuads);
 void n3ds_c3dDestroy(N3DSC3DDrawContext* ctx);
 void n3ds_c3dBeginFrame(N3DSC3DDrawContext* ctx);
+void n3ds_c3dAcquireFrame(N3DSC3DDrawContext* ctx);
 void n3ds_c3dEndFrame(N3DSC3DDrawContext* ctx);
 void n3ds_c3dUpdateProjection(N3DSC3DDrawContext* ctx, float width, float height);
 void n3ds_c3dSetSurfaceProj(N3DSC3DDrawContext* ctx, float width, float height);
@@ -92,6 +133,14 @@ void n3ds_c3dSetBlend(N3DSC3DDrawContext* ctx, bool enabled, GPU_BLENDEQUATION c
     GPU_BLENDFACTOR srcAlpha, GPU_BLENDFACTOR dstAlpha);
 void n3ds_c3dSetAlphaTest(N3DSC3DDrawContext* ctx, bool enabled, GPU_TESTFUNC func, int ref);
 void n3ds_c3dSetPremultiplyAlpha(N3DSC3DDrawContext* ctx, bool enabled);
+void n3ds_c3dSetFog(N3DSC3DDrawContext* ctx, bool enabled, uint32_t color);
+void n3ds_c3dSetFx(N3DSC3DDrawContext* ctx, const N3DSC3DFx* fx);
+void n3ds_c3dPrepareDraw(N3DSC3DDrawContext* ctx);
+void n3ds_c3dDrawRange(
+    N3DSC3DDrawContext* ctx, uint32_t firstVertex, uint32_t vertexCount, bool indexedQuads);
+void n3ds_c3dSetTexOffsets(N3DSC3DDrawContext* ctx, const float offsets[6]);
+bool n3ds_c3dRing(N3DSC3DDrawContext* ctx, float centerX, float centerY, const float axes[4],
+    float inner, float outer, uint32_t color);
 void n3ds_c3dSetTexFilter(N3DSC3DDrawContext* ctx, bool linear);
 void n3ds_c3dSetColorMask(N3DSC3DDrawContext* ctx, bool red, bool green, bool blue, bool alpha);
 void n3ds_c3dFlush(N3DSC3DDrawContext* ctx);
