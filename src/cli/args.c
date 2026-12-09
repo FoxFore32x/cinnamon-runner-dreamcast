@@ -403,6 +403,8 @@ void parseCommandLineArgs(CommandLineArgs* args, int argc, char* argv[]) {
                     args->renderer = SOFTWARE;
                 else if (strcmp(optarg, "noop") == 0)
                     args->renderer = NOOP;
+                else if (strcmp(optarg, "dreamcast") == 0)
+                    args->renderer = DC;
                 else {
                     logError("Unknown renderer: %s!\n", optarg);
                     exit(1);

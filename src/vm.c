@@ -10,7 +10,9 @@
 #include "opword.h"
 #include "op.h"
 #include "cmpop.h"
+#ifdef PLATFORM_3DS
 #include "nativeScripts/native_scripts.h"
+#endif
 
 #include "stdio_compat.h"
 #include <stdlib.h>
@@ -3660,7 +3662,10 @@ VMContext* VM_create(DataWin* dataWin) {
     // which do not contain those entries retain their original VM behavior without special cases.
     ctx->nativeScriptsByCodeIndex = (NativeScriptFunc *)safeCalloc(
         dataWin->code.count, sizeof(NativeScriptFunc));
+    
+    #ifdef PLATFORM_3DS
     NativeScripts_registerAll(ctx);
+    #endif
 
     // Pre-resolve all FUNC entries to cached builtin pointers or script code indices.
     // This eliminates per-call string hash lookups in handleCall.

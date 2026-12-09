@@ -52,6 +52,9 @@
 #ifdef ENABLE_NOOP_RENDERER
 #include "noop_renderer.h"
 #endif
+#if defined ENABLE_DC_RENDERER
+#include "dreamcast_renderer.h"
+#endif
 #include "overlay_file_system.h"
 #if defined(USE_OPENAL)
 #include "al_audio_system.h"
@@ -463,7 +466,7 @@ void saveInputRecording() {
     }
 }
 
-#if !defined(_WIN32) && !defined(PLATFORM_VITA) && !defined(__SWITCH__) && !defined(__wasi__)
+#if !defined(_WIN32) && !defined(PLATFORM_VITA) && !defined(__SWITCH__) && !defined(__wasi__) && !defined(PLATFORM_DC)
 #define USE_CRASH_SIGNAL_HANDLER
 typedef struct { int key; struct sigaction value; } PreviousSignalActionEntry;
 static PreviousSignalActionEntry* previousSignalActions = nullptr;
@@ -844,6 +847,12 @@ int loop(CommandLineArgs args, const char *argv0) {
             return 0;
         }
 #endif
+#ifndef ENABLE_DC_RENDERER
+        if (gfx == DC) {
+            logError("The dreamcast renderer is not available in this build!\n");
+            return 0;
+        }
+#endif
 
 #ifdef ENABLE_SCREENSHOTS
         if (gfx != MODERN_GL && hmlen(args.screenshotSurfacesFrames)) {
@@ -903,6 +912,11 @@ int loop(CommandLineArgs args, const char *argv0) {
 #ifdef ENABLE_NOOP_RENDERER
         if (gfx == NOOP) {
             renderer = NoopRenderer_create();
+        }
+#endif
+#ifdef ENABLE_DC_RENDERER
+        if (gfx == DC) {
+            renderer = DCRenderer_create();
         }
 #endif
 #ifdef ENABLE_LEGACY_GL
