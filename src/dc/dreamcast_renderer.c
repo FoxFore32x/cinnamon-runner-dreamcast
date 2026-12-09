@@ -75,7 +75,7 @@ static void dcInit(Renderer *renderer, DataWin *dataWin) {
     }
 
     DCRenderer* dc = (DCRenderer*)renderer;
-    dc->texPixels = calloc(dataWin->tpag.count, sizeof(uint16_t*));
+    dc->texPixels = calloc(dataWin->tpag.count, sizeof(pvr_ptr_t));
     dc->texW = calloc(dataWin->tpag.count, sizeof(int));
     dc->texH = calloc(dataWin->tpag.count, sizeof(int));
     texPageCount = dataWin->tpag.count;
@@ -100,36 +100,38 @@ static void dcInit(Renderer *renderer, DataWin *dataWin) {
     if (!backbuffer)
         exit(1);
     logInfo("dc renderer initialized\n");*/
+    backbuffer  = (uint16_t*)malloc(640 * 480 * sizeof(uint16_t));
 }
 
 static void dcDestroy(Renderer *renderer) {
     DCRenderer *dc = (DCRenderer *)renderer;
-    free(dc->surfaceWidths);
-    free(dc->surfaceHeights);
-    free(dc->surfaceExistsFlag);
-    free(dc);
+    for (uint32_t i = 0; i < texPageCount; i++) {
+        if (dc->texPixels && dc->texPixels[i])
+            pvr_mem_free(dc->texPixels[i]);
+    }
+
+    free(dc->texPixels);
+    free(dc->texW);
+    free(dc->texH);
 }
 
-static void dcBeginFrame(Renderer *renderer, int32_t gameW, int32_t gameH, int32_t windowW, int32_t windowH){
-    //dmaFillHalfWords(PVR_PACK_COLOR(0, 0, 0, 0) | BIT(15), backbuffer, SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint16_t));
+static void dcBeginFrame(Renderer *renderer, int32_t gameW,
+    int32_t gameH, int32_t windowW, int32_t windowH) {
 
-    // Clear last frame's text in RAM (tile 0 = blank); VRAM map is updated after vblank
-    memset(textMap, 0, sizeof(textMap));
+    pvr_wait_ready();
+    pvr_scene_begin();
+
+    pvr_list_begin(PVR_LIST_OP_POLY);
 }
 
 static void dcEndFrameInit(Renderer *renderer){}
-static void dcEndFrameEnd(Renderer *renderer){
-    //DC_FlushRange(backbuffer, SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint16_t));
-    dcache_flush_range((uintptr_t)backbuffer, (uintptr_t)(SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint16_t)));
-    //dmaCopyHalfWords(3, backbuffer, framebuffer, SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint16_t));
-    //swiWaitForVBlank();
+static void dcEndFrameEnd(Renderer *renderer) {
+
+    pvr_list_finish();
+
+    pvr_scene_finish();
 
     vid_waitvbl();
-
-    // Update the text layer right after vblank starts so it never shows half-written
-    //DC_FlushRange(textMap, sizeof(textMap));
-    dcache_flush_range((uintptr_t)textMap, (uintptr_t)(sizeof(textMap)));
-    //dmaCopyHalfWords(2, textMap, topConsole.fontBgMap, sizeof(textMap));
 }
 static void dcBeginView(Renderer *renderer, int32_t viewX, int32_t viewY, int32_t viewW, int32_t viewH, int32_t portX, int32_t portY, int32_t portW, int32_t portH, float viewAngle){
     DCRenderer* dc = (DCRenderer*)renderer;
@@ -154,66 +156,84 @@ static void dcSetGuiProjection(Renderer *renderer, int32_t guiW, int32_t guiH, i
 static void dcEndGUI(Renderer *renderer) {}
 
 //Load the image bin file and add it cache if not already there
-static const uint16_t* GetPixelData(DCRenderer *dc, int32_t texturePageId, int *outW, int *outH){
-    //Load into cache array if not there already
-    if (!dc->texPixels[texturePageId]){
-        //Create path
-        char path[64];
-        
-        //Load from nitro if there, else load from sd
-        struct stat buffer;
-        if (stat("/cd/sprites", &buffer) == 0){
-            snprintf(path, sizeof(path), "/cd/sprites/%s.bin", tpagToName[texturePageId]); //For example nitro:/sprites/spr_maincharau.bin
-        }
-        uint16_t* PixelData = NULL;
-        pvr_ptr_t tex;
-        int w = 0;
-        int h = 0;
-        dc_load_bin_5551(path, tpagToFrame[texturePageId], &PixelData, &w, &h); //Load pixel data
 
-        //Failed to load the sprite
-        if (!PixelData){
+static pvr_ptr_t GetPixelData(DCRenderer *dc, int32_t texturePageId, int *outW, int *outH) {
+    if (!dc || texturePageId < 0 ||
+        (uint32_t)texturePageId >= texPageCount) {
+        *outW = 0;
+        *outH = 0;
+        return NULL;
+    }
+
+    if (!dc->texPixels[texturePageId]) {
+        if (!tpagToName || !tpagToName[texturePageId]) {
             *outW = 0;
             *outH = 0;
             return NULL;
         }
 
-        //Add to cache
-        dc->texPixels[texturePageId] = PixelData;
+        char path[256];
+        struct stat st;
+
+        if (stat("/cd/sprites", &st) != 0 || !S_ISDIR(st.st_mode)) {
+            *outW = 0;
+            *outH = 0;
+            return NULL;
+        }
+
+        int written = snprintf(path, sizeof(path), "/cd/sprites/%s.bin", tpagToName[texturePageId]);
+
+        pvr_ptr_t texture = NULL;
+        int w = 0;
+        int h = 0;
+
+        //insert sprite code here
+
+        if (!texture || w <= 0 || h <= 0) {
+            *outW = 0;
+            *outH = 0;
+            return NULL;
+        }
+
+        dc->texPixels[texturePageId] = texture;
         dc->texW[texturePageId] = w;
         dc->texH[texturePageId] = h;
+
         texCacheBytes += (size_t)w * h * 2;
 
-        //If we're over the max amount, unload textures until we're good
-        while (texCacheBytes > (32*1024)){
-            int victim = -1; //Which entry is being killed
+        while (texCacheBytes > (32 * 1024)) {
+            int victim = -1;
 
-            for (int i = 0; i < (int)texPageCount; i++){
-                if (i == texturePageId || !dc->texPixels[i])
+            for (uint32_t i = 0; i < texPageCount; i++) {
+                if (i == (uint32_t)texturePageId || !dc->texPixels[i])
                     continue;
 
                 if (victim == -1 || texStamp[i] < texStamp[victim])
-                    victim = i;
+                    victim = (int)i;
             }
 
             if (victim == -1)
                 break;
 
             texCacheBytes -= (size_t)dc->texW[victim] * dc->texH[victim] * 2;
-            free(dc->texPixels[victim]);
+
+            pvr_mem_free(dc->texPixels[victim]);
+
             dc->texPixels[victim] = NULL;
             dc->texW[victim] = 0;
             dc->texH[victim] = 0;
         }
+        pvr_mem_free(texture);
     }
 
-    texStamp[texturePageId] = texClock++; //Mark as used
+    texStamp[texturePageId] = ++texClock;
 
-    //Return array entry
-    *outW = dc->texW[texturePageId]; //Set the outW set in arg to the textures width
-    *outH = dc->texH[texturePageId]; //Set the outH set in arg to the textures height
-    return dc->texPixels[texturePageId]; //Return pixel data
+    *outW = dc->texW[texturePageId];
+    *outH = dc->texH[texturePageId];
+
+    return dc->texPixels[texturePageId];
 }
+
 
 static void dcDrawSprite(Renderer *renderer, int32_t tpagIndex, float x, float y, float originX, float originY, float xscale, float yscale, float angleDeg, uint32_t color, float alpha) {
     DCRenderer* dc = (DCRenderer*)renderer;
@@ -308,51 +328,70 @@ static void dcDrawSprite(Renderer *renderer, int32_t tpagIndex, float x, float y
     if (maxSX < 0.0f || minSX > SCREEN_WIDTH || maxSY < 0.0f || minSY > SCREEN_HEIGHT)
         return;
     
-    //Get texture page pixel data
     int texW = 0;
     int texH = 0;
-    const uint16_t* TexturePagePixels = GetPixelData(dc, tpagIndex, &texW, &texH); //Get textures pixels
+    pvr_ptr_t texture = GetPixelData(dc, tpagIndex, &texW, &texH);
 
     //Failed to load the texture page
-    if (!TexturePagePixels){
+    if (!texture){
         //logError("FAILED TO LOAD TEXTURE PAGE PIXELS! skipping drawing...\n"); //Make this draw a square later and only print once, never again
         return;
     }
 
-    sx0 = (x + (0 - originX) * xscale - (float) dc->viewX) * dc->scaleX + dc->offsetX;
-    sy0 = (y + (0 - originY) * yscale - (float) dc->viewY) * dc->scaleY + dc->offsetY;
-    sx1 = (x + (texW - originX) * xscale - (float) dc->viewX) * dc->scaleX + dc->offsetX;
-    sy2 = (y + (texH - originY) * yscale - (float) dc->viewY) * dc->scaleY + dc->offsetY;
+    sx0 = (x - originX * xscale - dc->viewX) * dc->scaleX + dc->offsetX;
+    sy0 = (y - originY * yscale - dc->viewY) * dc->scaleY + dc->offsetY;
+
+    sx1 = (x + (texW - originX) * xscale - dc->viewX) * dc->scaleX + dc->offsetX;
+    sy1 = (y + (texH - originY) * yscale - dc->viewY) * dc->scaleY + dc->offsetY;
 
     float dstW = sx1 - sx0;
     float dstH = sy2 - sy0;
 
-    //Draw all pixle data from GetPixelData on screen
-	for (int sy = sy0; sy < sy2; sy++)
-	{
-        //Don't wrap on the y
-        if (!(sy >= 0 && sy < SCREEN_HEIGHT))
-            continue;
+    float uMax = (float)xscale / texW;
+    float vMax = (float)yscale / texH;
 
-        //logInfo("hi\n");
-		int srcY = (int)((sy - sy0) * (float)texH / dstH);
-        const uint16_t* src = TexturePagePixels + srcY * texW;
-		uint16_t* dst = backbuffer + sy * SCREEN_WIDTH;
+    pvr_poly_cxt_t cxt;
+    pvr_poly_hdr_t hdr;
 
-		for (int sx = sx0; sx < sx1; sx++)
-		{
-            //Don't wrap on the x
-            if (!(sx >= 0 && sx < SCREEN_WIDTH))
-                continue;
+    pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_ARGB1555, texW, texH, texture, PVR_FILTER_NEAREST);
 
-            int srcX = (int)((sx - sx0) * (float)texW / dstW);
-            uint16_t c = src[srcX];
-            if (c & BIT(15))   // opaque
-                dst[sx] = c;
-		}
-	}
-    
-    //logInfo("X: %.2f, Y: %.2f\n", x, y);
+    cxt.txr.alpha = PVR_TXRALPHA_ENABLE;
+
+    pvr_poly_compile(&hdr, &cxt);
+
+    pvr_prim(&hdr, sizeof(hdr));
+
+    pvr_vertex_t vert;
+
+    vert.argb = PVR_PACK_COLOR(1, 1, 1, 1);
+    vert.oargb = 0;
+    vert.z = 1.0f;
+
+    vert.flags = PVR_CMD_VERTEX;
+    vert.x = sx0;
+    vert.y = sy0;
+    vert.u = 0.0f;
+    vert.v = 0.0f;
+    pvr_prim(&vert, sizeof(vert));
+
+    vert.x = sx1;
+    vert.y = sy0;
+    vert.u = uMax;
+    vert.v = 0.0f;
+    pvr_prim(&vert, sizeof(vert));
+
+    vert.x = sx0;
+    vert.y = sy1;
+    vert.u = 0.0f;
+    vert.v = vMax;
+    pvr_prim(&vert, sizeof(vert));
+
+    vert.flags = PVR_CMD_VERTEX_EOL;
+    vert.x = sx1;
+    vert.y = sy1;
+    vert.u = uMax;
+    vert.v = vMax;
+    pvr_prim(&vert, sizeof(vert));
 }
 
 static void dcDrawSpritePart(Renderer *renderer, int32_t tpagIndex, float srcOffX, float srcOffY, float srcW, float srcH, float x, float y, float xscale, float yscale, float angleDeg, float pivotX, float pivotY, uint32_t color, float alpha) {}

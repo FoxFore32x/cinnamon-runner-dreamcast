@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kos.h>
 #include <stdbool.h>
 #include <stdint.h>
 

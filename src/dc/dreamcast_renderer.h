@@ -85,7 +85,7 @@ typedef struct {
     TileEntryMap* tileEntryMap; // stb_ds hashmap: (bgDef, srcX, srcY, srcW, srcH) -> AtlasTileEntry*
 
     //Texture page cache
-    uint16_t** texPixels;
+    pvr_ptr_t* texPixels;
     int* texW;
     int* texH;
 

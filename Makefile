@@ -80,8 +80,11 @@ else
 	export LD := $(CXX)
 endif
 
-export OFILES := $(addsuffix .o,$(BINFILES)) \
-                 $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
+export OFILES := $(addprefix $(BUILD)/, \
+                 $(addsuffix .o,$(BINFILES)) \
+                 $(CPPFILES:.cpp=.o) \
+                 $(CFILES:.c=.o) \
+                 $(SFILES:.s=.o))
 
 export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
@@ -91,28 +94,36 @@ export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
 #.PHONY: $(BUILD) clean
 
-all: rm-elf $(TARGET)
+.PHONY: all clean run dist rm-elf FORCE
 
-include $(KOS_BASE)/Makefile.rules
+all: $(TARGET)
 
 $(BUILD):
-	@[ -d $@ ] || mkdir -p $@
-	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+	mkdir -p $(BUILD)
+
+$(TARGET): $(OFILES)
+	kos-cc -o $@ $(OFILES) $(LIBPATHS) $(LIBS)
+
+$(BUILD)/%.o: %.c | $(BUILD)
+	kos-cc $(CFLAGS) -c $< -o $@
+
+$(BUILD)/%.o: %.cpp | $(BUILD)
+	kos-c++ $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/%.o: %.s | $(BUILD)
+	kos-as $(ASFLAGS) -o $@ $<
 
 clean:
-	@echo clean ...
-	rm-elf
-	-rm -fr $(BUILD) $(TARGET) romdisk.*
+	@echo Cleaning...
+	rm -f $(TARGET) romdisk.*
+	rm -rf $(BUILD)
+	find $(SOURCES) -type f \( -name '*.o' -o -name '*.d' \) -delete
 
 rm-elf:
-	-rm -f $(TARGET) romdisk.*
-
-$(TARGET): $(OFILES) 
-	kos-cc -o $(TARGET) $(OFILES) $(LIBPATHS) $(LIBS)
+	rm -f $(TARGET) romdisk.*
 
 run: $(TARGET)
 	$(KOS_LOADER) $(TARGET)
 
 dist: $(TARGET)
-	-rm -f $(OFILES) romdisk_boot.img
 	$(KOS_STRIP) $(TARGET)
