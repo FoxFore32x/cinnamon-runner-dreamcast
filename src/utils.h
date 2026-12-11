@@ -13,6 +13,7 @@
 #include "real_type.h"
 
 #include "log.h"
+#include "stb_image.h"
 
 #ifdef PLATFORM_PS2
 #include <malloc.h>

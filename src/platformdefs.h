@@ -35,6 +35,7 @@ static const OsTypeNameEntry OS_TYPE_NAMES[] = {
     {"uwp",           OS_UWP},
     {"amazon",        OS_AMAZON},
     {"switch",        OS_SWITCH},
+    {"dreamcast",     OS_DREAMCAST}
 };
 #define OS_TYPE_NAMES_COUNT (sizeof(OS_TYPE_NAMES)/sizeof(OS_TYPE_NAMES[0]))
 

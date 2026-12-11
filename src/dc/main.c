@@ -11,6 +11,18 @@
 #include <sys/stat.h>
 #include <raylib/raylib.h>
 
+/* For SDL_main */
+#if defined(USE_SDL1)
+#include <SDL/SDL_main.h>
+#include <GL/gl.h>
+#include <GL/glext.h>
+#include <GL/glkos.h>
+#elif defined(USE_SDL2)
+#include <SDL2/SDL_main.h>
+#elif defined(USE_SDL3)
+#include <SDL3/SDL_main.h>
+#endif
+
 static FILE* logFile = NULL;
 
 //nitro:/friend.png
@@ -58,11 +70,13 @@ int main(int argc, char* argv[]){
 
     CommandLineArgs args = {0};
 
+#ifdef PLATOFRM_DC
     InitWindow(640, 480, "Cinnamon raylib");
     printf("inited window");
 	if (!IsWindowReady())
 		return 1;
 	SetTargetFPS(60);
+#endif
 
 #ifdef ENABLE_VM_TRACING
     args.traceBytecodeAfterFrame = 0;
@@ -74,7 +88,7 @@ int main(int argc, char* argv[]){
 
     //Load from cd
     args.dataWinPath = "/cd/data.win";
-    args.saveFolder = "/vmu/butterscotch/";
+    args.saveFolder = "/vmu/butterscotch/a";
     args.lazyTextures = true;
     args.lazyRooms = true;
     args.lazyAudio = true;

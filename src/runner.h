@@ -128,6 +128,7 @@ typedef enum {
     OS_UWP,
     OS_AMAZON,
     OS_SWITCH,
+    OS_DREAMCAST,
 
     OS_LLVM_WIN32 = 65536,
     OS_LLVM_MACOSX,

@@ -349,7 +349,6 @@ void Runner_setNextFrame(uint32_t* framebuffer, int width, int height) {
 }
 
 #endif
-
 void platformSwapBuffers(void) {
 #ifdef ENABLE_SW_RENDERER
     if(gfx == SOFTWARE) {
@@ -360,8 +359,13 @@ void platformSwapBuffers(void) {
     }
 #endif
 #if defined(ENABLE_LEGACY_GL) || defined(ENABLE_MODERN_GL)
+    #if defined (__DREAMCAST__)
+        glKosSwapBuffers();
+    #else
     if (gfx == LEGACY_GL || gfx == MODERN_GL)
         SDL_GL_SwapBuffers();
+
+    #endif
 #endif
 }
 

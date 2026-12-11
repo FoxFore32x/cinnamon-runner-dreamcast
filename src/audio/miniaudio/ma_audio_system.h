@@ -4,7 +4,7 @@
 #include "common.h"
 #include "audio_system.h"
 
-#include "miniaudio.h"
+#include <miniaudio/miniaudio.h>
 
 #define MAX_SOUND_INSTANCES 128
 #define SOUND_INSTANCE_ID_BASE 100000

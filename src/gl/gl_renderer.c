@@ -78,12 +78,40 @@ static bool hasFBO() {
 }
 
 static bool hasVAO() {
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !defined(__VITA__) && !defined(__SWITCH__)
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !defined(__VITA__) && !defined(__SWITCH__) && !defined(__DREAMCAST__)
     return glGenVertexArrays;
 #else
     return true;
 #endif
 }
+
+#if defined (__DREAMCAST__)
+void GL_Init(uint16_t w, uint16_t h) {
+    // Set "background" color to light blue
+    glClearColor(0.10f, 0.5f, 1.0f, 1.0f);
+    glEnable(GL_TEXTURE_2D);
+
+    // Expect Counter Clockwise vertex order
+    glFrontFace(GL_CCW);
+
+    // Enable Transparancy
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    //Depth test not needed for 2D
+    glDisable(GL_DEPTH_TEST);
+
+    // Set Orthographic ( 2D ) Camera
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+
+    // Screen / Camera coords
+    //      Left   Right    Bottom  Top      Near   Far
+    glOrtho(0.0f, (float)w, 0.0f,  (float)h, -1.0f, 1.0f);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+}
+#endif
 
 // ===[ Shader Compilation ]===
 

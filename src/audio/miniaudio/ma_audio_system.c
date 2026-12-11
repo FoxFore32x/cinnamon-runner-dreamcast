@@ -15,7 +15,7 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #endif
-#include "miniaudio.h"
+#include <miniaudio/miniaudio.h>
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
@@ -132,7 +132,7 @@ static void maInit(AudioSystem* audio, DataWin* dataWin, FileSystem* fileSystem)
     deviceConfig.periodSizeInMilliseconds = 10;
     deviceConfig.dataCallback = ma_engine_data_callback_internal;
     deviceConfig.pUserData    = &ma->engine;
-    ma_result deviceResult = ma_device_init(NULL, &deviceConfig, &ma->device);
+    ma_result deviceResult = ma_device_init(/*NULL, */&deviceConfig, &ma->device);
     if (deviceResult != MA_SUCCESS) {
         logError("Audio: Failed to initialize playback device (error %d)\n", deviceResult);
         return;
@@ -315,7 +315,7 @@ static int32_t maPlaySound(AudioSystem* audio, int32_t soundIndex, int32_t prior
             }
             slot->ownsDecoder = true;
 
-            result = ma_sound_init_from_data_source(&ma->engine, &slot->decoder, 0, &ma->listenerGroups[0], &slot->maSound);
+            result = ma_sound_init_from_data_source(&ma->engine, &slot->decoder, 0, &ma->listenerGroups[0], NULL, &slot->maSound);
             if (result != MA_SUCCESS) {
                 logWarn("Audio: Failed to init sound from decoder for '%s' (error %d)\n", sound->name, result);
                 ma_decoder_uninit(&slot->decoder);
@@ -376,7 +376,7 @@ static int32_t maPlayEncoded(AudioSystem* audio, const uint8_t* data, size_t byt
     SoundInstance* slot = findFreeSlot(ma);
     ma_decoder_config config = ma_decoder_config_init_default();
     if (!slot || ma_decoder_init_memory(data, bytes, &config, &slot->decoder) != MA_SUCCESS) return -1;
-    if (ma_sound_init_from_data_source(&ma->engine, &slot->decoder, 0, &ma->listenerGroups[0], &slot->maSound) != MA_SUCCESS) {
+    if (ma_sound_init_from_data_source(&ma->engine, &slot->decoder, 0, &ma->listenerGroups[0], NULL, &slot->maSound) != MA_SUCCESS) {
         ma_decoder_uninit(&slot->decoder);
         return -1;
     }
@@ -404,7 +404,7 @@ static void maSetSoundSpatial(AudioSystem* audio, int32_t instanceId, float x, f
     if (inst == nullptr) return;
     ma_sound_set_position(&inst->maSound, x, y, z);
     ma_sound_set_velocity(&inst->maSound, vx, vy, vz);
-    ma_sound_set_attenuation_model(&inst->maSound, ma_attenuation_model_inverse);
+    ma_sound_set_attenuation_model(&inst->maSound, ma_attenuation_model_inverse, NULL);
     ma_sound_set_min_distance(&inst->maSound, ref > 0 ? ref : 0.0001f);
     ma_sound_set_max_distance(&inst->maSound, max > 0 ? max : 0.0001f);
     ma_sound_set_rolloff(&inst->maSound, factor);

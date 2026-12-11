@@ -92,13 +92,16 @@ typedef struct {
 } keymap;
 
 static const keymap keymapvar[] = {
-    { CONT_A, 'Z' }, //CONFIRM
-    { CONT_B, 'X' }, //BACK
-    { CONT_X | CONT_Y, 'C' }, //MENU
-    { CONT_DPAD_LEFT, VK_LEFT  }, //LEFT
-    { CONT_DPAD_RIGHT, VK_RIGHT }, //RIGHT
-    { CONT_DPAD_UP, VK_UP    }, //UP
-    { CONT_DPAD_DOWN, VK_DOWN  }, //DOWN
+    //Controls for SIN_GAL: Pre-Lucid
+    { CONT_A, 'O' }, //JUMP
+    { CONT_B, 'L' }, //BACK
+    { CONT_X, 'I' }, //MENU
+    { CONT_Y, 'K' }, //MENU
+    { CONT_START, VK_SPACE }, //MENU
+    { CONT_DPAD_LEFT, 'A'  }, //LEFT
+    { CONT_DPAD_RIGHT, 'D' }, //RIGHT
+    { CONT_DPAD_UP, 'W'    }, //UP
+    { CONT_DPAD_DOWN, 'S'  }, //DOWN
 };
 
 maple_device_t *cont;

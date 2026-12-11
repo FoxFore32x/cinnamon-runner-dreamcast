@@ -44,6 +44,10 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #endif
 
+#if defined (__DREAMCAST__)
+#include <stb_image/stb_image.h>
+#endif
+
 #define MAX_BACKGROUNDS 8
 
 // See GameMaker-HTML5's Function_Layers.js

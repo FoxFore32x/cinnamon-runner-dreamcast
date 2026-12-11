@@ -35,7 +35,7 @@
 #include "debug_overlay.h"
 #include "default_font/default_font.h"
 #if (defined(ENABLE_LEGACY_GL) || defined(ENABLE_MODERN_GL) || ((defined(USE_GLFW3) || defined(USE_GLFW2)) && defined(ENABLE_SW_RENDERER))) && \
-    !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !defined(PLATFORM_PS3) && !defined(PLATFORM_VITA) && !defined(__SWITCH__)
+    !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !defined(PLATFORM_PS3) && !defined(PLATFORM_VITA) && !defined(__SWITCH__) && !defined(__DREAMCAST__)
 #define USE_GLAD
 #include <glad/glad.h>
 #endif
@@ -71,6 +71,12 @@
 
 #ifdef PLATFORM_VITA
 #include "vita_textures.h"
+#endif
+
+#if defined (__DREAMCAST__)
+#include <kos.h>
+#include <kos/img.h>
+#include <stb_image/stb_image.h>
 #endif
 
 enum GraphicsAPI gfx;
@@ -159,13 +165,20 @@ static size_t get_used_memory(void) {
 
 #ifdef USE_GLAD
 static bool platformInitGlad(void) {
+    #if defined (__DREAMCAST__)
+        glKosInit();
+
+        // Set screen size and init GLDC
+        GL_Init(640, 480);
+        return true;
+    #else
+
     glGetString = (PFNGLGETSTRINGPROC)platformGetProcAddress("glGetString");
     if (!glGetString)
         return 0;
 
     logInfo("OpenGL Version: %s\n", (const char*)glGetString(GL_VERSION));
     GLVer ver = GLCommon_getGLVersion();
-
     if (ver.isGLES) {
         if (!gladLoadGLES2Loader(platformGetProcAddress))
             return false;
@@ -174,10 +187,11 @@ static bool platformInitGlad(void) {
             return false;
     }
     return true;
+    #endif
 }
 #endif
 
-#if (defined(ENABLE_MODERN_GL) || defined(ENABLE_LEGACY_GL)) && !defined(NDEBUG) && !defined(PLATFORM_VITA) && !defined(PLATFORM_WEB)
+#if (defined(ENABLE_MODERN_GL) || defined(ENABLE_LEGACY_GL)) && !defined(NDEBUG) && !defined(PLATFORM_VITA) && !defined(PLATFORM_WEB) && !defined(__DREAMCAST__)
 #define USE_OPENGL_DEBUG
 static void APIENTRY glDebugCallback(GLenum source, GLenum type, GLuint id, GLenum severity, MAYBE_UNUSED GLsizei length, const GLchar* message, MAYBE_UNUSED const void* userParam) {
     const char* sourceStr;
@@ -360,9 +374,9 @@ static void writeFramebufferAsPng(GLuint fbo, int width, int height, const char*
     if (flipY) {
         // Use stb's negative stride trick: point to the last row and use a negative stride to flip vertically.
         unsigned char* lastRow = pixels + (height - 1) * stride;
-        stbi_write_png(filename, width, height, 4, lastRow, -stride);
+        //stbi_write_png(filename, width, height, 4, lastRow, -stride);
     } else {
-        stbi_write_png(filename, width, height, 4, pixels, stride);
+        //stbi_write_png(filename, width, height, 4, pixels, stride);
     }
 
     free(pixels);
@@ -466,7 +480,7 @@ void saveInputRecording() {
     }
 }
 
-#if !defined(_WIN32) && !defined(PLATFORM_VITA) && !defined(__SWITCH__) && !defined(__wasi__) && !defined(PLATFORM_DC)
+#if !defined(_WIN32) && !defined(PLATFORM_VITA) && !defined(__SWITCH__) && !defined(__wasi__) && !defined(__DREAMCAST__)
 #define USE_CRASH_SIGNAL_HANDLER
 typedef struct { int key; struct sigaction value; } PreviousSignalActionEntry;
 static PreviousSignalActionEntry* previousSignalActions = nullptr;
@@ -536,7 +550,7 @@ int loop(CommandLineArgs args, const char *argv0) {
     bool fastForwardActive = false;
     bool fastForwardTabPrev = false;
     bool showDebugOverlay = args.debug;
-    #if defined(PLATFORM_DC)
+    #if defined(USE_DC_RENDERER)
     while (!WindowShouldClose()) {
     #else
     while (true) {
@@ -1003,10 +1017,10 @@ int loop(CommandLineArgs args, const char *argv0) {
                     GLRenderer_ensureTextureLoaded((GLRenderer*) renderer, (int32_t) i);
 #endif
 
-#ifdef ENABLE_LEGACY_GL
+/*#ifdef ENABLE_LEGACY_GL
                 if (gfx == LEGACY_GL)
                     GLLegacyRenderer_ensureTextureLoaded((GLRenderer*) renderer, (int32_t) i);
-#endif
+#endif*/
             }
         }
         runner->debugMode = args.debug;
