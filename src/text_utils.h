@@ -14,7 +14,7 @@
 // Platform-agnostic text measurement and processing helpers.
 // Used by both the renderer (for drawing text) and the VM (for string_width/string_height).
 
-static inline FontGlyph* TextUtils_findGlyph(Font* font, uint16_t ch) {
+static inline FontGlyph* TextUtils_findGlyph(WFont* font, uint16_t ch) {
     // Fast path: ASCII codepoints go through a direct LUT, skipping the linear scan.
     if (128 > ch) return font->glyphLUT[ch];
     repeat(font->glyphCount, i) {
@@ -119,12 +119,12 @@ static inline int32_t TextUtils_utf8EncodeCodepoint(uint32_t cp, char* out) {
 //   which is `max_glyph_height * scaleY`. We apply scaleY via the transform matrix already,
 //   so we return the raw max glyph height here.
 // - Falls back to emSize only if the font has no glyphs recorded.
-static inline float TextUtils_lineStride(Font* font) {
+static inline float TextUtils_lineStride(WFont* font) {
     if (font->maxGlyphHeight > 0) return (float) font->maxGlyphHeight;
     return font->emSize;
 }
 
-static inline float TextUtils_measureLineWidth(Font* font, const char* line, int32_t len) {
+static inline float TextUtils_measureLineWidth(WFont* font, const char* line, int32_t len) {
     float width = 0;
     int32_t pos = 0;
     uint16_t ch = 0;
@@ -257,7 +257,7 @@ static inline int32_t TextUtils_skipNewline(const char* text, int32_t lineEnd, i
 
 // Port of yyFontManager.prototype.Split_TextBlock from GameMaker-HTML5 to C.
 // Pass "0 > maxWidth" to disable wrapping (returns the original pointer non-owning).
-static inline PreprocessedText TextUtils_wrapText(Font* font, const char* text, int32_t maxWidth) {
+static inline PreprocessedText TextUtils_wrapText(WFont* font, const char* text, int32_t maxWidth) {
     PreprocessedText ret = {0};
     int32_t len = 0;
     if (text != nullptr)

@@ -2991,13 +2991,13 @@ static void GX_drawTriangle(Renderer* base, float x1, float y1, float x2, float 
 }
 
 typedef struct {
-    Font* font;
+    WFont* font;
     TexturePageItem* fontTpag;
     Sprite* spriteFontSprite;
 } WiiFontState;
 
 static bool GX_resolveFontState(
-    WiiRenderer* renderer, DataWin* dataWin, Font* font, WiiFontState* state) {
+    WiiRenderer* renderer, DataWin* dataWin, WFont* font, WiiFontState* state) {
     if (dataWin == NULL || font == NULL || state == NULL) return false;
     state->font = font;
     state->fontTpag = NULL;
@@ -3026,7 +3026,7 @@ static bool GX_drawGlyph(WiiRenderer* renderer, DataWin* dataWin, WiiFontState* 
         glyph->sourceHeight == 0u)
         return false;
 
-    Font* font = state->font;
+    WFont* font = state->font;
     int32_t tpagIndex = -1;
     int32_t srcX = 0;
     int32_t srcY = 0;
@@ -3072,7 +3072,7 @@ static void GX_drawTextInternal(Renderer* base, const char* text, float x, float
 
     int32_t fontIndex = base->drawFont;
     if (fontIndex < 0 || (uint32_t)fontIndex >= dataWin->font.count) return;
-    Font* font = &dataWin->font.fonts[fontIndex];
+    WFont* font = &dataWin->font.fonts[fontIndex];
 
     WiiFontState state;
     if (!GX_resolveFontState(renderer, dataWin, font, &state)) return;

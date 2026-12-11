@@ -54,7 +54,7 @@ void DataWin_printDebugSummary(DataWin* dataWin) {
     logInfo("  Sounds:           %u\n", dataWin->sond.count);
     if (dataWin->sond.count > 0) {
         uint32_t show = dataWin->sond.count < 3 ? dataWin->sond.count : 3;
-        forEachIndexed(Sound, snd, idx, dataWin->sond.sounds, show) {
+        forEachIndexed(WSound, snd, idx, dataWin->sond.sounds, show) {
             logInfo("    [%u] %s (%s)\n", (unsigned int)idx, snd->name ? snd->name : "?", snd->type ? snd->type : "?");
         }
         if (dataWin->sond.count > 3) logInfo("    ... and %u more\n", dataWin->sond.count - 3);
@@ -121,7 +121,7 @@ void DataWin_printDebugSummary(DataWin* dataWin) {
     logInfo("-- SHDR (Shaders) --\n");
     logInfo("  Shaders:          %u\n", dataWin->shdr.count);
     {
-    forEachIndexed(Shader, shdr, idx, dataWin->shdr.shaders, dataWin->shdr.count) {
+    forEachIndexed(WShader, shdr, idx, dataWin->shdr.shaders, dataWin->shdr.count) {
         logInfo("    [%u] %s (version %d)\n", (unsigned int)idx, shdr->name ? shdr->name : "?", shdr->version);
     }
     }
@@ -131,7 +131,7 @@ void DataWin_printDebugSummary(DataWin* dataWin) {
     logInfo("-- FONT (Fonts) --\n");
     logInfo("  Fonts:            %u\n", dataWin->font.count);
     {
-    forEachIndexed(Font, fnt, idx, dataWin->font.fonts, dataWin->font.count) {
+    forEachIndexed(WFont, fnt, idx, dataWin->font.fonts, dataWin->font.count) {
         logInfo("    [%u] %s (%s, em=%g, %u glyphs)\n", (unsigned int)idx, fnt->name ? fnt->name : "?", fnt->displayName ? fnt->displayName : "?", (double)fnt->emSize, fnt->glyphCount);
     }
     }
@@ -245,7 +245,7 @@ void DataWin_printDebugSummary(DataWin* dataWin) {
     logInfo("-- TXTR (Textures) --\n");
     logInfo("  Textures:         %u\n", dataWin->txtr.count);
     if (dataWin->txtr.count > 0) {
-        forEachIndexed(Texture, tex, idx, dataWin->txtr.textures, dataWin->txtr.count) {
+        forEachIndexed(WTexture, tex, idx, dataWin->txtr.textures, dataWin->txtr.count) {
             logInfo("    [%u] offset=0x%08X size=%u bytes\n", (unsigned int)idx, tex->blobOffset, tex->blobSize);
         }
     }

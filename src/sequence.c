@@ -727,7 +727,7 @@ void Sequence_stepRoom(Runner* runner) {
 
 static void drawSequenceText(Renderer* renderer, const SequenceChannel* channel, SequenceChannelState* state, const SequenceValues* values) {
     if (channel->fontIndex < 0 || (uint32_t)channel->fontIndex >= renderer->dataWin->font.count) return;
-    Font* font = &renderer->dataWin->font.fonts[channel->fontIndex];
+    WFont* font = &renderer->dataWin->font.fonts[channel->fontIndex];
     int32_t savedFont = renderer->drawFont;
     int32_t savedHalign = renderer->drawHalign, savedValign = renderer->drawValign;
     renderer->drawFont = channel->fontIndex;

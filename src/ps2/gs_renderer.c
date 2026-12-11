@@ -1843,7 +1843,7 @@ static void gsDrawLineColor(Renderer* renderer, float x1, float y1, float x2, fl
 
 // Resolved font state shared between gsDrawText and gsDrawTextColor
 typedef struct {
-    Font* font;
+    WFont* font;
     GSTEXTURE tex; // GL equivalent: GLuint texId + int32_t texW/texH
     AtlasTPAGEntry* atlasEntry; // GL equivalent: TexturePageItem* fontTpag
     float ratioX, ratioY; // atlas-to-original scale (GL doesn't need this, uses texW/texH directly)
@@ -1852,7 +1852,7 @@ typedef struct {
 
 // Resolves font texture state
 // Returns false if the font can't be drawn
-static bool gsResolveFontState(GsRenderer* gs, DataWin* dw, Font* font, GsFontState* state) {
+static bool gsResolveFontState(GsRenderer* gs, DataWin* dw, WFont* font, GsFontState* state) {
     state->font = font;
     state->atlasEntry = nullptr;
     state->ratioX = 1.0f;
@@ -1881,7 +1881,7 @@ static bool gsResolveFontState(GsRenderer* gs, DataWin* dw, Font* font, GsFontSt
 // Resolves UV coordinates, texture ID, and local position for a single glyph
 // Returns false if the glyph can't be drawn
 static bool gsResolveGlyph(GsRenderer* gs, DataWin* dw, GsFontState* state, FontGlyph* glyph, float cursorX, float cursorY, GSTEXTURE* outTex, float* outU0, float* outV0, float* outU1, float* outV1, float* outLocalX0, float* outLocalY0) {
-    Font* font = state->font;
+    WFont* font = state->font;
     if (font->isSpriteFont && state->spriteFontSprite != nullptr) {
         Sprite* sprite = state->spriteFontSprite;
         int32_t glyphIndex = (int32_t) (glyph - font->glyphs);
@@ -1928,7 +1928,7 @@ static void gsDrawText(Renderer* renderer, const char* text, float x, float y, f
 
     if (0 > renderer->drawFont || (uint32_t) renderer->drawFont >= dw->font.count) return;
 
-    Font* font = &dw->font.fonts[renderer->drawFont];
+    WFont* font = &dw->font.fonts[renderer->drawFont];
 
     GsFontState fontState;
     if (!gsResolveFontState(gs, dw, font, &fontState)) return;
@@ -2044,7 +2044,7 @@ static void gsDrawTextColor(Renderer* renderer, const char* text, float x, float
 
     if (0 > renderer->drawFont || (uint32_t) renderer->drawFont >= dw->font.count) return;
 
-    Font* font = &dw->font.fonts[renderer->drawFont];
+    WFont* font = &dw->font.fonts[renderer->drawFont];
 
     GsFontState fontState;
     if (!gsResolveFontState(gs, dw, font, &fontState)) return;

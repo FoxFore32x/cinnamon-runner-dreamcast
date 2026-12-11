@@ -1685,7 +1685,7 @@ static int32_t n3ds_audioPlaySound(
     char* path = NULL;
     bool useStreamingPath = soundIndex >= N3DS_AUDIO_STREAM_INDEX_BASE;
     bool useArchiveStream = false;
-    Sound* sound = NULL;
+    WSound* sound = NULL;
     const uint8_t* packedData = NULL;
     uint32_t packedDataSize = 0;
     bool hasPackedBlob = false;

@@ -669,7 +669,7 @@ bool GLLegacyRenderer_ensureTextureLoaded(GLRenderer* gl, uint32_t pageId) {
     }
 #endif
     DataWin* dw = gl->base.dataWin;
-    Texture* txtr = &dw->txtr.textures[pageId];
+    WTexture* txtr = &dw->txtr.textures[pageId];
 
     DataWin_loadTxtrIfNeeded(dw, pageId);
 
@@ -1206,7 +1206,7 @@ static void glDrawTriangle(Renderer *renderer, float x1, float y1, float x2, flo
 
 // Resolved font state shared between glDrawText and glDrawTextColor
 typedef struct {
-    Font* font;
+    WFont* font;
     TexturePageItem* fontTpag; // single TPAG for regular fonts (nullptr for sprite fonts)
     int32_t fontTpagIndex;     // TPAG index for regular fonts (-1 for sprite fonts)
     GLuint texId;
@@ -1216,7 +1216,7 @@ typedef struct {
 
 // Resolves font texture state
 // Returns false if the font can't be drawn
-static bool glResolveFontState(GLRenderer* gl, DataWin* dw, Font* font, GlFontState* state) {
+static bool glResolveFontState(GLRenderer* gl, DataWin* dw, WFont* font, GlFontState* state) {
     state->font = font;
     state->fontTpag = nullptr;
     state->fontTpagIndex = -1;
@@ -1259,7 +1259,7 @@ static bool glResolveFontState(GLRenderer* gl, DataWin* dw, Font* font, GlFontSt
 // Resolves UV coordinates, texture ID, and local position for a single glyph
 // Returns false if the glyph can't be drawn
 static bool glResolveGlyph(GLRenderer* gl, DataWin* dw, GlFontState* state, FontGlyph* glyph, float cursorX, float cursorY, GLuint* outTexId, int32_t* outTpagIdx, float* outU0, float* outV0, float* outU1, float* outV1, float* outLocalX0, float* outLocalY0) {
-    Font* font = state->font;
+    WFont* font = state->font;
     if (font->isSpriteFont && state->spriteFontSprite != nullptr) {
         Sprite* sprite = state->spriteFontSprite;
         int32_t glyphIndex = (int32_t) (glyph - font->glyphs);
@@ -1306,7 +1306,7 @@ static void glDrawText(Renderer* renderer, const char* text, float x, float y, f
     DataWin* dw = renderer->dataWin;
 
     int32_t fontIndex = renderer->drawFont;
-    Font* font = nullptr;
+    WFont* font = nullptr;
     if (dw != nullptr && 0 <= fontIndex && dw->font.count > (uint32_t) fontIndex) {
         font = &dw->font.fonts[fontIndex];
     } else {
@@ -1463,7 +1463,7 @@ static void drawTextColor(
     int32_t _c4,
     float alpha,
     float lineSeparation,
-    Font *font,
+    WFont *font,
     GlFontState *fs
 ) {
     GLRenderer* gl = (GLRenderer*) renderer;

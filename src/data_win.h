@@ -195,11 +195,11 @@ typedef struct {
     float pan; // -1.0 = full left, 0.0 = center, +1.0 = full right. Legacy field that is not used in WAD11+.
     int32_t audioGroup;
     int32_t audioFile;
-} Sound;
+} WSound;
 
 typedef struct {
     uint32_t count;
-    Sound* sounds;
+    WSound* sounds;
 } Sond;
 
 // ===[ AGRP - Audio Groups ]===
@@ -380,11 +380,11 @@ typedef struct {
     uint32_t cgPS3_VertexLen;
     uint32_t cgPS3_PixelOffset;
     uint32_t cgPS3_PixelLen;
-} Shader;
+} WShader;
 
 typedef struct {
     uint32_t count;
-    Shader* shaders;
+    WShader* shaders;
 } Shdr;
 
 // ===[ FONT - Fonts ]===
@@ -437,10 +437,10 @@ typedef struct {
     int32_t spriteIndex; // source sprite index (-1 for regular fonts)
     // Amount to subtract from each glyph's Y at draw time, ONLY used for sprite fonts.
     int16_t spriteOriginYAdjust;
-} Font;
+} WFont;
 
 // Builds the ASCII fast-path lookup table from font->glyphs. Call after glyphs[] is fully populated.
-static inline void Font_buildGlyphLUT(Font* font) {
+static inline void Font_buildGlyphLUT(WFont* font) {
     memset(font->glyphLUT, 0, sizeof(font->glyphLUT));
     repeat(font->glyphCount, i) {
         FontGlyph* g = &font->glyphs[i];
@@ -452,7 +452,7 @@ static inline void Font_buildGlyphLUT(Font* font) {
 
 typedef struct {
     uint32_t count;
-    Font* fonts;
+    WFont* fonts;
 } FontChunk;
 
 // ===[ EventAction (shared by TMLN and OBJT) ]===
@@ -981,11 +981,11 @@ typedef struct {
     uint32_t blobSize; // computed size of blob data
     uint8_t* blobData; // owned copy of PNG data
     char* externalPath;
-} Texture;
+} WTexture;
 
 typedef struct {
     uint32_t count;
-    Texture* textures;
+    WTexture* textures;
 } Txtr;
 
 // ===[ AUDO - Embedded Audio ]===

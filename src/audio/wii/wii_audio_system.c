@@ -1140,7 +1140,7 @@ static int32_t playSound(AudioSystem* base, int32_t soundIndex, int32_t priority
             audio, stream, NULL, soundIndex, priority, loop, stream->gain, stream->pitch);
     }
 
-    Sound* sond =
+    WSound* sond =
         (base->dw != NULL && soundIndex >= 0 && (uint32_t)soundIndex < base->dw->sond.count)
             ? &base->dw->sond.sounds[soundIndex]
             : NULL;

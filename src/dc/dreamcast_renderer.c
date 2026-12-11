@@ -9,6 +9,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 #include <kos.h>
 #include <stdio.h>
@@ -17,7 +18,6 @@
 #include <arch/cache.h>
 
 static uint16_t* framebuffer = NULL;   // VRAM
-static uint16_t* backbuffer  = NULL;   // main RAM
 static const char** tpagToName = NULL;
 static int* tpagToFrame = NULL;
 
@@ -75,18 +75,12 @@ static void dcInit(Renderer *renderer, DataWin *dataWin) {
     }
 
     DCRenderer* dc = (DCRenderer*)renderer;
-    dc->texPixels = calloc(dataWin->tpag.count, sizeof(pvr_ptr_t));
+    dc->texPixels = calloc(dataWin->tpag.count, sizeof(Texture2D));
     dc->texW = calloc(dataWin->tpag.count, sizeof(int));
     dc->texH = calloc(dataWin->tpag.count, sizeof(int));
     texPageCount = dataWin->tpag.count;
     texStamp = calloc(texPageCount, sizeof(uint32_t));
 
-    vid_set_mode(DM_640x480, PM_RGB565);
-    vid_set_dithering(false);
-
-    pvr_init_defaults();
-    pvr_txr_set_stride(640);
-    pvr_set_vertical_scale(1.0f);
     /*videoSetMode(MODE_5_2D);
     vramSetBankA(VRAM_A_MAIN_BG);
     PrintConsole *logConsole = consoleSelect(&topConsole);
@@ -99,39 +93,32 @@ static void dcInit(Renderer *renderer, DataWin *dataWin) {
     backbuffer  = (uint16_t*)malloc(256 * 192 * sizeof(uint16_t));
     if (!backbuffer)
         exit(1);
-    logInfo("dc renderer initialized\n");*/
-    backbuffer  = (uint16_t*)malloc(640 * 480 * sizeof(uint16_t));
+    logInfo("dc renderer initialized\n");
+    backbuffer  = (uint16_t*)malloc(640 * 480 * sizeof(uint16_t));*/
 }
 
 static void dcDestroy(Renderer *renderer) {
     DCRenderer *dc = (DCRenderer *)renderer;
     for (uint32_t i = 0; i < texPageCount; i++) {
-        if (dc->texPixels && dc->texPixels[i])
-            pvr_mem_free(dc->texPixels[i]);
+        if (dc->texPixels)
+            UnloadTexture(dc->texPixels[i]);
     }
 
     free(dc->texPixels);
     free(dc->texW);
     free(dc->texH);
+    CloseWindow();
 }
 
 static void dcBeginFrame(Renderer *renderer, int32_t gameW,
     int32_t gameH, int32_t windowW, int32_t windowH) {
-
-    pvr_wait_ready();
-    pvr_scene_begin();
-
-    pvr_list_begin(PVR_LIST_OP_POLY);
+    BeginDrawing();
 }
 
 static void dcEndFrameInit(Renderer *renderer){}
 static void dcEndFrameEnd(Renderer *renderer) {
 
-    pvr_list_finish();
-
-    pvr_scene_finish();
-
-    vid_waitvbl();
+    EndDrawing();
 }
 static void dcBeginView(Renderer *renderer, int32_t viewX, int32_t viewY, int32_t viewW, int32_t viewH, int32_t portX, int32_t portY, int32_t portW, int32_t portH, float viewAngle){
     DCRenderer* dc = (DCRenderer*)renderer;
@@ -157,19 +144,70 @@ static void dcEndGUI(Renderer *renderer) {}
 
 //Load the image bin file and add it cache if not already there
 
-static pvr_ptr_t GetPixelData(DCRenderer *dc, int32_t texturePageId, int *outW, int *outH) {
+static bool getPNGDimensions(const char *path, int *width, int *height) {
+    FILE *f = fopen(path, "rb");
+
+    if (!f)
+        return false;
+
+    uint8_t header[24];
+
+    if (fread(header, 1, sizeof(header), f) != sizeof(header)) {
+        fclose(f);
+        return false;
+    }
+
+    fclose(f);
+
+    // PNG signature
+    static const uint8_t signature[8] = {
+        137, 80, 78, 71, 13, 10, 26, 10
+    };
+
+    if (memcmp(header, signature, 8) != 0)
+        return false;
+
+    // IHDR dimensions are big-endian.
+    *width =
+        ((uint32_t)header[16] << 24) |
+        ((uint32_t)header[17] << 16) |
+        ((uint32_t)header[18] << 8) |
+        (uint32_t)header[19];
+
+    *height =
+        ((uint32_t)header[20] << 24) |
+        ((uint32_t)header[21] << 16) |
+        ((uint32_t)header[22] << 8) |
+        (uint32_t)header[23];
+
+    return *width > 0 && *height > 0;
+}
+
+uint32_t power_of_two(int dim) {
+	// int is 32-bit.
+	dim--;
+	dim |= dim >> 1;
+	dim |= dim >> 2;
+	dim |= dim >> 4;
+	dim |= dim >> 8;
+	dim |= dim >> 16;
+	dim++;
+	return (uint32_t)dim;
+}
+
+static Texture2D GetPixelData(DCRenderer *dc, int32_t texturePageId, int *outW, int *outH) {
     if (!dc || texturePageId < 0 ||
         (uint32_t)texturePageId >= texPageCount) {
         *outW = 0;
         *outH = 0;
-        return NULL;
+        return (Texture2D){ 0 };
     }
 
-    if (!dc->texPixels[texturePageId]) {
+    if (!IsTextureValid(dc->texPixels[texturePageId])) {
         if (!tpagToName || !tpagToName[texturePageId]) {
             *outW = 0;
             *outH = 0;
-            return NULL;
+            return (Texture2D){ 0 };
         }
 
         char path[256];
@@ -178,59 +216,40 @@ static pvr_ptr_t GetPixelData(DCRenderer *dc, int32_t texturePageId, int *outW, 
         if (stat("/cd/sprites", &st) != 0 || !S_ISDIR(st.st_mode)) {
             *outW = 0;
             *outH = 0;
-            return NULL;
+            return (Texture2D){ 0 };
         }
 
-        int written = snprintf(path, sizeof(path), "/cd/sprites/%s.bin", tpagToName[texturePageId]);
+        int written = snprintf(path, sizeof(path), "/cd/sprites/%s_%06d.png", tpagToName[texturePageId], tpagToFrame[texturePageId]);
+        uint32_t w = 0;
+        uint32_t h = 0;
 
-        pvr_ptr_t texture = NULL;
-        int w = 0;
-        int h = 0;
+        Image img = LoadImage(path);
+		if (IsImageValid(img)) {
+			// Resize the image to a power of 2 to convert it to a texture.
 
-        //insert sprite code here
+			// For the Dreamcast, Textures (in VRAM) must have dimensions
+			// of a power of 2 to correctly draw.
+			// So we resize the image canvas here to load the texture
+			// specifically in dimensions of a power of 2.
+			w = power_of_two(img.width);
+			h = power_of_two(img.height);
 
-        if (!texture || w <= 0 || h <= 0) {
-            *outW = 0;
-            *outH = 0;
-            return NULL;
-        }
+			ImageResizeCanvas(&img, w, h, 0, 0, BLANK);
+		}
 
-        dc->texPixels[texturePageId] = texture;
-        dc->texW[texturePageId] = w;
-        dc->texH[texturePageId] = h;
+        Texture2D tex = LoadTextureFromImage(img);
+
+        dc->texPixels[texturePageId] = tex;
+        dc->texW[texturePageId] = (int)w;
+        dc->texH[texturePageId] = (int)h;
 
         texCacheBytes += (size_t)w * h * 2;
-
-        while (texCacheBytes > (32 * 1024)) {
-            int victim = -1;
-
-            for (uint32_t i = 0; i < texPageCount; i++) {
-                if (i == (uint32_t)texturePageId || !dc->texPixels[i])
-                    continue;
-
-                if (victim == -1 || texStamp[i] < texStamp[victim])
-                    victim = (int)i;
-            }
-
-            if (victim == -1)
-                break;
-
-            texCacheBytes -= (size_t)dc->texW[victim] * dc->texH[victim] * 2;
-
-            pvr_mem_free(dc->texPixels[victim]);
-
-            dc->texPixels[victim] = NULL;
-            dc->texW[victim] = 0;
-            dc->texH[victim] = 0;
-        }
-        pvr_mem_free(texture);
     }
 
     texStamp[texturePageId] = ++texClock;
 
     *outW = dc->texW[texturePageId];
     *outH = dc->texH[texturePageId];
-
     return dc->texPixels[texturePageId];
 }
 
@@ -330,68 +349,56 @@ static void dcDrawSprite(Renderer *renderer, int32_t tpagIndex, float x, float y
     
     int texW = 0;
     int texH = 0;
-    pvr_ptr_t texture = GetPixelData(dc, tpagIndex, &texW, &texH);
+    Texture2D texture = GetPixelData(dc, tpagIndex, &texW, &texH);
 
     //Failed to load the texture page
-    if (!texture){
+    if (!IsTextureValid(texture)){
         //logError("FAILED TO LOAD TEXTURE PAGE PIXELS! skipping drawing...\n"); //Make this draw a square later and only print once, never again
         return;
     }
 
-    sx0 = (x - originX * xscale - dc->viewX) * dc->scaleX + dc->offsetX;
-    sy0 = (y - originY * yscale - dc->viewY) * dc->scaleY + dc->offsetY;
+    // UV coordinates.
+    float u0 = cropX / texW;
+    float v0 = cropY / texH;
 
-    sx1 = (x + (texW - originX) * xscale - dc->viewX) * dc->scaleX + dc->offsetX;
-    sy1 = (y + (texH - originY) * yscale - dc->viewY) * dc->scaleY + dc->offsetY;
+    float u1 = (cropX + cropW) / texW;
+    float v1 = (cropY + cropH) / texH;
 
-    float dstW = sx1 - sx0;
-    float dstH = sy2 - sy0;
+    // Source rectangle (crop from texture atlas)
+    Rectangle source = {
+        cropX,
+        cropY,
+        cropW,
+        cropH
+    };
 
-    float uMax = (float)xscale / texW;
-    float vMax = (float)yscale / texH;
+    // Destination rectangle
+    Rectangle dest = {
+        sx0,
+        sy0,
+        sx3 - sx0,
+        sy3 - sy0
+    };
 
-    pvr_poly_cxt_t cxt;
-    pvr_poly_hdr_t hdr;
+    // Origin is already accounted for in sx0/sy0, so use zero.
+    Vector2 origin = { 0.0f, 0.0f };
 
-    pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_ARGB1555, texW, texH, texture, PVR_FILTER_NEAREST);
+    // Convert color and alpha
+    Color tint = {
+        (color >> 16) & 0xFF,
+        (color >> 8) & 0xFF,
+        color & 0xFF,
+        (unsigned char)(alpha * 255.0f)
+    };
 
-    cxt.txr.alpha = PVR_TXRALPHA_ENABLE;
-
-    pvr_poly_compile(&hdr, &cxt);
-
-    pvr_prim(&hdr, sizeof(hdr));
-
-    pvr_vertex_t vert;
-
-    vert.argb = PVR_PACK_COLOR(1, 1, 1, 1);
-    vert.oargb = 0;
-    vert.z = 1.0f;
-
-    vert.flags = PVR_CMD_VERTEX;
-    vert.x = sx0;
-    vert.y = sy0;
-    vert.u = 0.0f;
-    vert.v = 0.0f;
-    pvr_prim(&vert, sizeof(vert));
-
-    vert.x = sx1;
-    vert.y = sy0;
-    vert.u = uMax;
-    vert.v = 0.0f;
-    pvr_prim(&vert, sizeof(vert));
-
-    vert.x = sx0;
-    vert.y = sy1;
-    vert.u = 0.0f;
-    vert.v = vMax;
-    pvr_prim(&vert, sizeof(vert));
-
-    vert.flags = PVR_CMD_VERTEX_EOL;
-    vert.x = sx1;
-    vert.y = sy1;
-    vert.u = uMax;
-    vert.v = vMax;
-    pvr_prim(&vert, sizeof(vert));
+    DrawTexturePro(
+        texture,
+        source,
+        dest,
+        origin,
+        angleDeg,
+        tint
+    );
 }
 
 static void dcDrawSpritePart(Renderer *renderer, int32_t tpagIndex, float srcOffX, float srcOffY, float srcW, float srcH, float x, float y, float xscale, float yscale, float angleDeg, float pivotX, float pivotY, uint32_t color, float alpha) {}
@@ -423,7 +430,7 @@ static void dcDrawRectangleColor(Renderer *renderer, float x1, float y1, float x
                 if (xx < 0 || xx >= SCREEN_WIDTH)
                     continue;
 
-                backbuffer[yy * SCREEN_WIDTH + xx] = c;
+                //backbuffer[yy * SCREEN_WIDTH + xx] = c;
             }
         }
     //}

@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sys/stat.h>
+#include <raylib/raylib.h>
 
 static FILE* logFile = NULL;
 
@@ -54,9 +55,14 @@ void platformLog(const logType type, const char *format, va_list va) {
 int main(int argc, char* argv[]){
     //Init DC stuff
     logInfo("Hello butterscotchDC!\n\n");
-    KOS_INIT_FLAGS(INIT_DEFAULT);
 
     CommandLineArgs args = {0};
+
+    InitWindow(640, 480, "Cinnamon raylib");
+    printf("inited window");
+	if (!IsWindowReady())
+		return 1;
+	SetTargetFPS(60);
 
 #ifdef ENABLE_VM_TRACING
     args.traceBytecodeAfterFrame = 0;

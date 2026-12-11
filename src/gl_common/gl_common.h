@@ -139,7 +139,7 @@ void GLCommon_drawVertex(
 // ===[ Default UI font (drawTextUI) ]===
 
 typedef struct {
-    Font font;
+    WFont font;
     FontGlyph glyphs[DEFAULTFONT_GLYPH_COUNT];
     TexturePageItem tpag;
     bool initialized;

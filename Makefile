@@ -53,16 +53,18 @@ DEFINES  := -DARM9 -D__DREAMCAST__ \
 # -I instead of -iquote: the repo uses <angle> includes for vendor headers
 KOS_LOCAL_CFLAGS := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
                   $(foreach dir,$(LIBDIRS),-I$(dir)/include) \
-                  -I$(CURDIR)/$(BUILD)
+                  -I$(CURDIR)/$(BUILD) 
+                  
+KOS_BUILD_SUBARCHS = pristine
 
-CFLAGS   := -Wall -std=c11 -D_DEFAULT_SOURCE -Wno-missing-braces -BZ_NO_STDIO
+CFLAGS   := -Wall -std=c11 -g -D_DEFAULT_SOURCE -Wno-missing-braces -BZ_NO_STDIO
 CFLAGS   += $(KOS_LOCAL_CFLAGS) $(DEFINES)
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions
 #ASFLAGS  := -g $(ARCH)
 #LDFLAGS   = -specs=ds_arm9.specs -g $(ARCH) -Wl,--gc-sections -Wl,-Map,$(notdir $*.map)
 
-LIBS     := -lm -lpng -lz
-LIBDIRS  := -I$(KOS_BASE) -I$(KOS_BASE)/addons/zlib
+LIBS     := -lm -lpng -lraylib -lGL
+LIBDIRS  := -I$(KOS_BASE) -I${KOS_PORTS}/include/raylib -I$(KOS_BASE)/addons/zlib
 
 export OUTPUT := $(CURDIR)/$(TARGET)
 export VPATH  := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \

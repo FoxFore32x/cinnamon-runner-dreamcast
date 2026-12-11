@@ -12327,7 +12327,7 @@ static RValue builtin_draw_text_transformed(VMContext* ctx, RValue* args, MAYBE_
 static void drawTextExtCommonColor(Runner* runner, const char* str, float x, float y, float xscale, float yscale, float angle, int32_t separation, int32_t width, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t c4) {
     int32_t fontIndex = runner->renderer->drawFont;
     if (0 > fontIndex || (uint32_t) fontIndex >= runner->dataWin->font.count) return;
-    Font* font = &runner->dataWin->font.fonts[fontIndex];
+    WFont* font = &runner->dataWin->font.fonts[fontIndex];
 
     PreprocessedText processedText = TextUtils_preprocessGmlTextIfNeeded(runner, str);
     PreprocessedText wrappedText = TextUtils_wrapText(font, processedText.text, width);
@@ -12426,7 +12426,7 @@ static RValue builtin_draw_text_color_transformed(VMContext* ctx, RValue* args, 
 static void drawTextColorExtCommon(Runner* runner, const char* str, float x, float y, float xscale, float yscale, float angle, int32_t separation, int32_t width, int32_t c1, int32_t c2, int32_t c3, int32_t c4, float alpha) {
     int32_t fontIndex = runner->renderer->drawFont;
     if (0 > fontIndex || runner->dataWin->font.count <= (uint32_t) fontIndex) return;
-    Font* font = &runner->dataWin->font.fonts[fontIndex];
+    WFont* font = &runner->dataWin->font.fonts[fontIndex];
 
     PreprocessedText processedText = TextUtils_preprocessGmlTextIfNeeded(runner, str);
     PreprocessedText wrappedText = TextUtils_wrapText(font, processedText.text, width);
@@ -13639,7 +13639,7 @@ static RValue builtin_string_width(VMContext* ctx, RValue* args, int32_t argCoun
     int32_t fontIndex = renderer->drawFont;
     if (0 > fontIndex || renderer->dataWin->font.count <= (uint32_t) fontIndex) return RValue_makeReal(0.0);
 
-    Font* font = &renderer->dataWin->font.fonts[fontIndex];
+    WFont* font = &renderer->dataWin->font.fonts[fontIndex];
     char* str = RValue_toString(args[0], ctx->runner->dataWin);
 
     PreprocessedText processed = TextUtils_preprocessGmlTextIfNeeded(runner, str);
@@ -13677,7 +13677,7 @@ static RValue builtin_string_height(VMContext* ctx, RValue* args, int32_t argCou
     int32_t fontIndex = renderer->drawFont;
     if (0 > fontIndex || renderer->dataWin->font.count <= (uint32_t) fontIndex) return RValue_makeReal(0.0);
 
-    Font* font = &renderer->dataWin->font.fonts[fontIndex];
+    WFont* font = &renderer->dataWin->font.fonts[fontIndex];
     char* str = RValue_toString(args[0], ctx->runner->dataWin);
 
     PreprocessedText processed = TextUtils_preprocessGmlTextIfNeeded(runner, str);
@@ -13699,7 +13699,7 @@ static RValue builtin_string_height_ext(VMContext* ctx, RValue* args, int32_t ar
     int32_t fontIndex = renderer->drawFont;
     if (0 > fontIndex || renderer->dataWin->font.count <= (uint32_t) fontIndex) return RValue_makeReal(0.0);
 
-    Font* font = &renderer->dataWin->font.fonts[fontIndex];
+    WFont* font = &renderer->dataWin->font.fonts[fontIndex];
     char* str = RValue_toString(args[0], ctx->runner->dataWin);
     float sep = (float) RValue_toReal(args[1]);
     int32_t wrapWidth = RValue_toInt32(args[2]);
@@ -19899,9 +19899,9 @@ static RValue fontAddSpriteImpl(VMContext* ctx, int32_t spriteIndex, uint16_t* c
     // Grow the font array and create the new font
     uint32_t newFontIndex = dw->font.count;
     dw->font.count++;
-    dw->font.fonts = (Font *)safeRealloc(dw->font.fonts, dw->font.count * sizeof(Font));
+    dw->font.fonts = (WFont *)safeRealloc(dw->font.fonts, dw->font.count * sizeof(WFont));
 
-    Font* font = &dw->font.fonts[newFontIndex];
+    WFont* font = &dw->font.fonts[newFontIndex];
     font->name = "sprite_font";
     font->displayName = "sprite_font";
     font->emSize = (float)((maxHeight > 0) ? maxHeight : sprite->height);
@@ -19975,7 +19975,7 @@ static RValue builtin_font_get_info(VMContext* ctx, RValue* args, int32_t argCou
     REQUIRE_ARGC_AT_LEAST("font_get_info", 1, RValue_makeUndefined());
     int32_t fontIndex = RValue_toInt32(args[0]);
     if (0 > fontIndex || (uint32_t) fontIndex >= ctx->dataWin->font.count) return RValue_makeUndefined();
-    Font* font = &ctx->dataWin->font.fonts[fontIndex];
+    WFont* font = &ctx->dataWin->font.fonts[fontIndex];
 
     Instance* ret = Runner_createStruct(ctx->runner);
     VM_structSetAndFreeVal(ctx, ret, "spriteIndex", RValue_makeInt32(font->isSpriteFont ? font->spriteIndex : -1), -1);
@@ -20263,7 +20263,7 @@ static RValue builtin_shader_is_compiled(VMContext* ctx, MAYBE_UNUSED RValue* ar
 
 static RValue builtin_shader_get_name(VMContext* ctx, RValue* args, MAYBE_UNUSED int32_t argCount) {
     int32_t shaderIndex = (int32_t) RValue_toReal(args[0]);
-    Shader* shdr = &ctx->dataWin->shdr.shaders[shaderIndex];
+    WShader* shdr = &ctx->dataWin->shdr.shaders[shaderIndex];
     if (0 > shaderIndex || (uint32_t) shaderIndex >= ctx->dataWin->shdr.count) return RValue_makeString("<undefined>");
     const char* name = shdr->name;
     return RValue_makeString(name != nullptr ? name : "<undefined>");
@@ -20455,7 +20455,7 @@ static RValue builtin_font_get_uvs(VMContext* ctx, MAYBE_UNUSED RValue* args, MA
 
     //if (0 > fontIndex || ctx->dataWin->font.count <= (uint32_t) fontIndex) return;
 
-    Font* font = &ctx->runner->dataWin->font.fonts[fontIndex];
+    WFont* font = &ctx->runner->dataWin->font.fonts[fontIndex];
 
 
     int32_t TpagIndex = font->tpagIndex;

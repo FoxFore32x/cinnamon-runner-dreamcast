@@ -229,7 +229,7 @@ void NativeChapter5Ripples_register(VMContext* ctx) {
     if (!NativeScript_canCall(ctx, &cache.approach, "gml_Script_scr_approach")) return;
     cache.rippleShader = -1;
     for (uint32_t i = 0; i < ctx->dataWin->shdr.count; ++i) {
-        const Shader* shader = &ctx->dataWin->shdr.shaders[i];
+        const WShader* shader = &ctx->dataWin->shdr.shaders[i];
         if (shader->present && shader->name != nullptr && strcmp(shader->name, "shd_ripple") == 0) {
             cache.rippleShader = (int32_t)i;
             break;

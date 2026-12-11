@@ -157,7 +157,7 @@ static bool scissordancerStep(VMContext* ctx, RValue* outResult) {
 void NativeScissordancerStep_register(VMContext* ctx) {
     cache.bellSound = -1;
     for (uint32_t i = 0; i < ctx->dataWin->sond.count; ++i) {
-        const Sound* sound = &ctx->dataWin->sond.sounds[i];
+        const WSound* sound = &ctx->dataWin->sond.sounds[i];
         if (sound->name != nullptr && strcmp(sound->name, "snd_scissorbell") == 0) {
             cache.bellSound = (int32_t)i;
             break;

@@ -3,7 +3,7 @@
 
 #include "common.h"
 #include "renderer.h"
-#include "dreamcast_image.h"
+#include <raylib/raylib.h>
 
 // A no-op renderer that silently ignores all rendering calls.
 // Useful for GML interpreter benchmarking where rendering can create unnecessary noise
@@ -85,7 +85,7 @@ typedef struct {
     TileEntryMap* tileEntryMap; // stb_ds hashmap: (bgDef, srcX, srcY, srcW, srcH) -> AtlasTileEntry*
 
     //Texture page cache
-    pvr_ptr_t* texPixels;
+    Texture2D* texPixels;
     int* texW;
     int* texH;
 

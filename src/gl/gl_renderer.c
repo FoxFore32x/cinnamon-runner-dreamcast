@@ -804,7 +804,7 @@ static void glInit(Renderer* renderer, DataWin* dataWin) {
     logInfo("GL: %u Shaders Found\n", dataWin->shdr.count);
 
     repeat(dataWin->shdr.count, i) {
-        Shader* shdr = &dataWin->shdr.shaders[i];
+        WShader* shdr = &dataWin->shdr.shaders[i];
         GMLShader* gmlShader = &modernGl->gmlShaders[i];
 
         if (!shdr->present) {
@@ -1261,7 +1261,7 @@ bool GLRenderer_ensureTextureLoaded(GLRenderer* gl, uint32_t pageId) {
 #endif
 
     DataWin* dw = gl->base.dataWin;
-    Texture* txtr = &dw->txtr.textures[pageId];
+    WTexture* txtr = &dw->txtr.textures[pageId];
 
     DataWin_loadTxtrIfNeeded(dw, pageId);
 
@@ -2196,7 +2196,7 @@ static void glDrawVertexBuffer(MAYBE_UNUSED Renderer* renderer, VertexBuffer* bu
 
 // Resolved font state shared between glDrawText and glDrawTextColor
 typedef struct {
-    Font* font;
+    WFont* font;
     TexturePageItem* fontTpag; // single TPAG for regular fonts (nullptr for sprite fonts)
     GLuint texId;
     int32_t texW, texH;
@@ -2211,7 +2211,7 @@ typedef struct {
 
 // Resolves font texture state
 // Returns false if the font can't be drawn
-static bool glResolveFontState(GLRenderer* gl, DataWin* dw, Font* font, GlFontState* state) {
+static bool glResolveFontState(GLRenderer* gl, DataWin* dw, WFont* font, GlFontState* state) {
     state->font = font;
     state->fontTpag = nullptr;
     state->texId = 0;
@@ -2251,7 +2251,7 @@ static bool glResolveFontState(GLRenderer* gl, DataWin* dw, Font* font, GlFontSt
 // Resolves UV coordinates, texture ID, and local position for a single glyph
 // Returns false if the glyph can't be drawn
 static bool glResolveGlyph(GLRenderer* gl, DataWin* dw, GlFontState* state, FontGlyph* glyph, float cursorX, float cursorY, GLuint* outTexId, float* outU0, float* outV0, float* outU1, float* outV1, float* outLocalX0, float* outLocalY0) {
-    Font* font = state->font;
+    WFont* font = state->font;
     if (font->isSpriteFont && state->spriteFontSprite != nullptr) {
         Sprite* sprite = state->spriteFontSprite;
         int32_t glyphIndex = (int32_t) (glyph - font->glyphs);
@@ -2305,7 +2305,7 @@ static void drawText(
     uint32_t _c3,
     uint32_t _c4,
     float alpha,
-    Font *font,
+    WFont *font,
     GlFontState *fs
 ) {
     GLRenderer* gl = (GLRenderer*) renderer;

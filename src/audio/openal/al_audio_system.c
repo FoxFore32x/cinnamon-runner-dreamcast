@@ -201,7 +201,7 @@ static SoundInstance* findInstanceById(AlAudioSystem* ma, int32_t instanceId) {
 }
 
 // Helper: resolve external audio file path from Sound entry
-static char* resolveExternalPath(AlAudioSystem* ma, Sound* sound) {
+static char* resolveExternalPath(AlAudioSystem* ma, WSound* sound) {
     const char* file = sound->file;
     if (file == nullptr || file[0] == '\0') return nullptr;
 
@@ -539,7 +539,7 @@ static int32_t maPlaySound(AudioSystem* audio, int32_t soundIndex, int32_t prior
 
     // Check if this is a stream index (created by audio_create_stream)
     bool isStream = (soundIndex >= AUDIO_STREAM_INDEX_BASE);
-    Sound* sound = nullptr;
+    WSound* sound = nullptr;
     char* streamPath = nullptr;
     float streamPitch = 1.0f;
     float streamGain = 1.0f;
@@ -1277,7 +1277,7 @@ static float maGetSoundLength(AudioSystem* audio, int32_t soundOrInstance) {
     if (dw == nullptr || 0 > soundOrInstance || (uint32_t) soundOrInstance >= dw->sond.count)
         return 0.0f;
 
-    Sound* sound = &dw->sond.sounds[soundOrInstance];
+    WSound* sound = &dw->sond.sounds[soundOrInstance];
 
     bool isRegular = (sound->flags & AUDIO_ENTRY_FLAG_REGULAR) == AUDIO_ENTRY_FLAG_REGULAR;
     bool isEmbedded = (sound->flags & AUDIO_ENTRY_FLAG_IS_EMBEDDED) != 0;

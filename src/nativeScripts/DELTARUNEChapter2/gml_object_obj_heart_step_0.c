@@ -475,7 +475,7 @@ void NativeChapter2HeartStep_register(VMContext* ctx) {
         else if (strcmp(object->name, "obj_purplecontrols") == 0) cache.purpleControlsObject = (int32_t)i;
     }
     for (uint32_t i = 0; i < ctx->dataWin->sond.count; ++i) {
-        const Sound* sound = &ctx->dataWin->sond.sounds[i];
+        const WSound* sound = &ctx->dataWin->sond.sounds[i];
         if (sound->name == nullptr) continue;
         if (strcmp(sound->name, "snd_hurt1") == 0) cache.hurtSound = (int32_t)i;
         else if (strcmp(sound->name, "snd_heartshot_dr_b") == 0) cache.shotSound = (int32_t)i;

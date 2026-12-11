@@ -6,8 +6,8 @@
 
 static const char DEFAULT_FONT_NAME[] = "JetBrainsMonoExtraBold";
 
-void DefaultFont_initialize(Font* font, FontGlyph* glyphs, DefaultFontUsage usage) {
-    memset(font, 0, sizeof(Font));
+void DefaultFont_initialize(WFont* font, FontGlyph* glyphs, DefaultFontUsage usage) {
+    memset(font, 0, sizeof(WFont));
     font->present = true;
     font->name = DEFAULT_FONT_NAME;
     font->displayName = DEFAULT_FONT_NAME;
@@ -45,7 +45,7 @@ void DefaultFont_initialize(Font* font, FontGlyph* glyphs, DefaultFontUsage usag
     Font_buildGlyphLUT(font);
 }
 
-bool DefaultFont_isDefault(const Font* font) {
+bool DefaultFont_isDefault(const WFont* font) {
     return font != nullptr && font->name != nullptr && strcmp(font->name, DEFAULT_FONT_NAME) == 0;
 }
 
@@ -54,7 +54,7 @@ const DefaultFontGlyph* DefaultFont_lookupGlyph(uint16_t character) {
     return &JetBrainsMonoExtraBoldGlyphs[character - DEFAULTFONT_FIRST_CP];
 }
 
-float DefaultFont_glyphYOffset(const Font* font, uint16_t character) {
+float DefaultFont_glyphYOffset(const WFont* font, uint16_t character) {
     if (!DefaultFont_isDefault(font)) return 0.0f;
     const DefaultFontGlyph* glyph = DefaultFont_lookupGlyph(character);
     return glyph != nullptr ? (float) glyph->yoffset : 0.0f;
@@ -73,7 +73,7 @@ int32_t DefaultFont_ensureLoaded(DataWin* dataWin) {
     if (dataWin == nullptr) return -1;
 
     repeat(dataWin->font.count, i) {
-        Font* font = &dataWin->font.fonts[i];
+        WFont* font = &dataWin->font.fonts[i];
         if (font->present && DefaultFont_isDefault(font)) {
             return (int32_t) i;
         }
@@ -81,12 +81,12 @@ int32_t DefaultFont_ensureLoaded(DataWin* dataWin) {
 
     const uint32_t newIndex = dataWin->font.count;
     if (dataWin->font.fonts == nullptr) {
-        dataWin->font.fonts = (Font *)safeMalloc(sizeof(Font));
+        dataWin->font.fonts = (WFont *)safeMalloc(sizeof(WFont));
     } else {
-        dataWin->font.fonts = (Font *)safeRealloc(dataWin->font.fonts, (size_t) (dataWin->font.count + 1u) * sizeof(Font));
+        dataWin->font.fonts = (WFont *)safeRealloc(dataWin->font.fonts, (size_t) (dataWin->font.count + 1u) * sizeof(WFont));
     }
 
-    Font* font = &dataWin->font.fonts[newIndex];
+    WFont* font = &dataWin->font.fonts[newIndex];
     FontGlyph* glyphs = (FontGlyph *)safeMalloc((size_t) DEFAULTFONT_GLYPH_COUNT * sizeof(FontGlyph));
     DefaultFont_initialize(font, glyphs, DEFAULT_FONT_GAME);
     dataWin->font.count = newIndex + 1u;

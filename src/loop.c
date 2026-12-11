@@ -536,7 +536,11 @@ int loop(CommandLineArgs args, const char *argv0) {
     bool fastForwardActive = false;
     bool fastForwardTabPrev = false;
     bool showDebugOverlay = args.debug;
+    #if defined(PLATFORM_DC)
+    while (!WindowShouldClose()) {
+    #else
     while (true) {
+    #endif
         logInfo("Loading %s...\n", args.dataWinPath);
 
         DataWinParserOptions options = {0};
@@ -722,7 +726,7 @@ int loop(CommandLineArgs args, const char *argv0) {
         }
 
         if (args.printShaders) {
-            forEachIndexed(Shader, shader, idx, dataWin->shdr.shaders, dataWin->shdr.count) {
+            forEachIndexed(WShader, shader, idx, dataWin->shdr.shaders, dataWin->shdr.count) {
                 logInfo("[%u] %s:\n", (unsigned int)idx, shader->name);
                 logInfo("GLSL Vertex Shader:\n");
                 char* glslVertex = collapseNewlines(shader->glsl_Vertex);

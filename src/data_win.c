@@ -670,11 +670,11 @@ static void parseSOND(BinaryReader* reader, DataWin* dw) {
         }
     }
 
-    s->sounds = (Sound *)safeCalloc(count, sizeof(Sound));
+    s->sounds = (WSound *)safeCalloc(count, sizeof(WSound));
     repeat(count, i) {
         if (ptrs[i] == 0) continue;
         BinaryReader_seek(reader, ptrs[i]);
-        Sound* snd = &s->sounds[i];
+        WSound* snd = &s->sounds[i];
         snd->present = true;
         snd->name = readStringPtr(reader, dw);
         snd->flags = BinaryReader_readUint32(reader);
@@ -1409,18 +1409,18 @@ static void parseSHDR(BinaryReader* reader, DataWin* dw) {
     Shdr* s = &dw->shdr;
 
     uint32_t* ptrs = readPointerTable(reader, &s->count);
-    s->shaders = (Shader *)safeCalloc(s->count, sizeof(Shader));
+    s->shaders = (WShader *)safeCalloc(s->count, sizeof(WShader));
 
     repeat(s->count, i) {
         // Some GameMaker games have a nullptr for the shader, so we'll just mark them as not-present...
         if (ptrs[i] == 0) {
-            Shader* sh = &s->shaders[i];
+            WShader* sh = &s->shaders[i];
             sh->present = false;
             continue;
         }
 
         BinaryReader_seek(reader, ptrs[i]);
-        Shader* sh = &s->shaders[i];
+        WShader* sh = &s->shaders[i];
         sh->present = true;
         sh->name = readStringPtr(reader, dw);
         sh->type = BinaryReader_readUint32(reader) & 0x7FFFFFFF;
@@ -1516,11 +1516,11 @@ static void parseFONT(BinaryReader* reader, DataWin* dw) {
         }
     }
 
-    f->fonts = (Font *)safeCalloc(count, sizeof(Font));
+    f->fonts = (WFont *)safeCalloc(count, sizeof(WFont));
     repeat(count, i) {
         if (ptrs[i] == 0) continue;
         BinaryReader_seek(reader, ptrs[i]);
-        Font* font = &f->fonts[i];
+        WFont* font = &f->fonts[i];
         font->present = true;
         font->name = readStringPtr(reader, dw);
         font->displayName = readStringPtr(reader, dw);
@@ -2560,7 +2560,7 @@ static void resolveAllTPAGReferences(BinaryReader* reader, DataWin* dw, uint32_t
     }
     {
     repeat(dw->font.count, i) {
-        Font* fnt = &dw->font.fonts[i];
+        WFont* fnt = &dw->font.fonts[i];
         fnt->tpagIndex = findTPAGIndexByOffset(reader, dw, ptrs, count, (uint32_t) fnt->tpagIndex);
     }
     }
@@ -2912,7 +2912,7 @@ static void parseTXTR(BinaryReader* reader, DataWin* dw, size_t chunkEnd, bool l
         }
     }
 
-    t->textures = (Texture *)safeCalloc(count, sizeof(Texture));
+    t->textures = (WTexture *)safeCalloc(count, sizeof(WTexture));
     repeat(count, i) {
         if (ptrs[i] == 0) { t->textures[i].blobOffset = 0; t->textures[i].blobData = nullptr; continue; }
         BinaryReader_seek(reader, ptrs[i]);
@@ -2972,7 +2972,7 @@ static void parseTXTR(BinaryReader* reader, DataWin* dw, size_t chunkEnd, bool l
 
 void DataWin_loadTxtrIfNeeded(DataWin* dw, uint32_t textureId) {
     Txtr* t = &dw->txtr;
-    Texture* tex = &t->textures[textureId];
+    WTexture* tex = &t->textures[textureId];
 
     if (tex->blobOffset == 0 || tex->blobSize == 0) return;
     if (tex->blobData != nullptr) return;
@@ -3472,7 +3472,7 @@ void DataWin_free(DataWin* dw) {
     // FONT
     if (dw->font.fonts) {
         repeat(dw->font.count, i) {
-            Font* font = &dw->font.fonts[i];
+            WFont* font = &dw->font.fonts[i];
             if (font->glyphs) {
                 repeat(font->glyphCount, j) {
                     free(font->glyphs[j].kerning);

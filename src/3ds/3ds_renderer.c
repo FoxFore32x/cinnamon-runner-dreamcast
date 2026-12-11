@@ -322,7 +322,7 @@ typedef struct {
 } N3DSDrawMapper;
 
 typedef struct {
-    Font* font;
+    WFont* font;
     Sprite* spriteFontSprite;
     N3DSAtlasItem* atlasItem;
 } N3DSFontState;
@@ -1444,7 +1444,7 @@ static void C3D_emitMappedQuadSprite(N3DSRenderer* renderer, C3D_Tex* tex,
     n3ds_c3dQuadGradientUV(&renderer->drawContext, tex, vertices, colors);
 }
 
-static float C3D_textLineStride(Font* font, float lineSeparation) {
+static float C3D_textLineStride(WFont* font, float lineSeparation) {
     if (lineSeparation < 0.0f) return TextUtils_lineStride(font);
     float scaleY = font != NULL && font->scaleY != 0.0f ? font->scaleY : 1.0f;
     return lineSeparation / scaleY;
@@ -4408,7 +4408,7 @@ static void C3D_primitiveEnd(Renderer* base) {
 }
 
 static bool C3D_resolveFontState(
-    N3DSRenderer* renderer, DataWin* dataWin, Font* font, N3DSFontState* state) {
+    N3DSRenderer* renderer, DataWin* dataWin, WFont* font, N3DSFontState* state) {
     if (dataWin == NULL || font == NULL || state == NULL) return false;
     state->font = font;
     state->spriteFontSprite = NULL;
@@ -4429,7 +4429,7 @@ static bool C3D_drawGlyph(N3DSRenderer* renderer, DataWin* dataWin,
     if (dataWin == NULL || state == NULL || glyph == NULL || glyph->sourceWidth == 0u ||
         glyph->sourceHeight == 0u)
         return false;
-    Font* font = state->font;
+    WFont* font = state->font;
     int32_t tpagIndex = font->tpagIndex;
     int32_t srcX = (int32_t)glyph->sourceX;
     int32_t srcY = (int32_t)glyph->sourceY;
@@ -4528,7 +4528,7 @@ static void C3D_drawTextInternal(Renderer* base, const char* text, float x, floa
         return;
     }
 
-    Font* font = &dataWin->font.fonts[fontIndex];
+    WFont* font = &dataWin->font.fonts[fontIndex];
     N3DSFontState state;
     if (!C3D_resolveFontState(renderer, dataWin, font, &state)) {
         return;
@@ -4637,7 +4637,7 @@ static void C3D_drawGlyphFast(Renderer* base, uint16_t character, float x, float
     if (fontIndex < 0 || (uint32_t)fontIndex >= base->dataWin->font.count) return;
 
     N3DSRenderer* renderer = (N3DSRenderer*)base;
-    Font* font = &base->dataWin->font.fonts[fontIndex];
+    WFont* font = &base->dataWin->font.fonts[fontIndex];
     FontGlyph* glyph = TextUtils_findGlyph(font, character);
     N3DSFontState state;
     if (glyph == NULL || !C3D_resolveFontState(renderer, base->dataWin, font, &state)) return;
@@ -4655,7 +4655,7 @@ void C3D_drawGradientGlyph(Renderer* base, const RendererGlyph* glyph, uint32_t 
     if (fontIndex < 0 || (uint32_t)fontIndex >= base->dataWin->font.count) return;
 
     N3DSRenderer* renderer = (N3DSRenderer*)base;
-    Font* font = &base->dataWin->font.fonts[fontIndex];
+    WFont* font = &base->dataWin->font.fonts[fontIndex];
     FontGlyph* fontGlyph = TextUtils_findGlyph(font, glyph->character);
     N3DSFontState state;
     if (fontGlyph == NULL || !C3D_resolveFontState(renderer, base->dataWin, font, &state)) return;
@@ -4677,7 +4677,7 @@ static void C3D_drawGlyphRunFast(Renderer* base, const RendererGlyph* glyphs, in
     if (fontIndex < 0 || (uint32_t)fontIndex >= base->dataWin->font.count) return;
 
     N3DSRenderer* renderer = (N3DSRenderer*)base;
-    Font* font = &base->dataWin->font.fonts[fontIndex];
+    WFont* font = &base->dataWin->font.fonts[fontIndex];
     N3DSFontState state;
     if (!C3D_resolveFontState(renderer, base->dataWin, font, &state)) return;
     float scaleX = xscale * font->scaleX;
@@ -4702,7 +4702,7 @@ void C3D_drawGlyphGlowRun(Renderer* base, const RendererGlyph* glyphs, int32_t c
     if (count <= 0 || fontIndex < 0 || (uint32_t)fontIndex >= dataWin->font.count) return;
 
     N3DSRenderer* renderer = (N3DSRenderer*)base;
-    Font* font = &dataWin->font.fonts[fontIndex];
+    WFont* font = &dataWin->font.fonts[fontIndex];
     N3DSFontState state;
     if (!C3D_resolveFontState(renderer, dataWin, font, &state)) return;
     float cursorY = -(float)font->ascenderOffset;
@@ -6630,7 +6630,7 @@ static const N3DSFxShaderInfo* C3D_fxShaderInfo(uint8_t kind) {
     return NULL;
 }
 
-static uint8_t C3D_classifyFxShader(const Shader* shader) {
+static uint8_t C3D_classifyFxShader(const WShader* shader) {
     const char* source = shader->glslES_Fragment != NULL
         ? shader->glslES_Fragment : shader->glsl_Fragment;
     if (!shader->present || shader->name == NULL || source == NULL) return N3DS_FX_NONE;
@@ -6837,7 +6837,7 @@ static void C3D_clearActive(Renderer* base, uint32_t color, float alpha) {
     }
 }
 
-static bool C3D_isPremultiplyAlphaShader(const Shader* shader) {
+static bool C3D_isPremultiplyAlphaShader(const WShader* shader) {
     const char* source = shader->glslES_Fragment != NULL
         ? shader->glslES_Fragment : shader->glsl_Fragment;
     if (!shader->present || source == NULL) return false;
