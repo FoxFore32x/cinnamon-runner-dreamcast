@@ -15,6 +15,63 @@
 #define WII_STICK_DEADZONE 0.20f
 #define WII_DEG_TO_RAD 0.01745329251994329577f
 
+//#if defined(__DREAMCAST__)
+typedef struct {
+    uint32_t button;
+    int8_t stickX;
+    int8_t stickY;
+    int8_t substickX;
+    int8_t substickY;
+    uint8_t triggerL;
+    uint8_t triggerR;
+    uint8_t analogA;
+    uint8_t analogB;
+    uint32_t err;
+} PADStatus;
+
+#define PAD_ERR_NONE           0
+#define PAD_ERR_NO_CONTROLLER  1
+
+static float PAD_Clamp(float value, float min, float max){
+    if (value < min) return min;
+    if (value > max) return max;
+    return value;
+}
+
+static int8_t PAD_ConvertStick(float value){
+    return (value + 1.0f) * 0.5f;
+}
+
+static uint8_t PAD_ConvertTrigger(float value){
+    return (value + 1.0f) * 0.5f;
+}
+
+void PAD_Read(PADStatus* status){
+    if (status == NULL) return;
+    memset(status, 0, sizeof(PADStatus) * 4);
+    for (int chan = 0; chan < 4; chan++){
+        if (!IsGamepadAvailable(chan)){
+            status[chan].err = PAD_ERR_NO_CONTROLLER;
+            continue;
+        }
+
+        PADStatus* pad = &status[chan];
+        pad->stickX = PAD_ConvertStick(GetGamepadAxisMovement(chan, GAMEPAD_AXIS_LEFT_X));
+        pad->stickY = PAD_ConvertStick(GetGamepadAxisMovement(chan, GAMEPAD_AXIS_LEFT_Y));
+        pad->substickX = PAD_ConvertStick(GetGamepadAxisMovement(chan, GAMEPAD_AXIS_RIGHT_X));
+        pad->substickY = PAD_ConvertStick(GetGamepadAxisMovement(chan, GAMEPAD_AXIS_RIGHT_Y));
+        float left = GetGamepadAxisMovement(chan, GAMEPAD_AXIS_LEFT_TRIGGER);
+        float right = GetGamepadAxisMovement(chan, GAMEPAD_AXIS_RIGHT_TRIGGER);
+        pad->triggerL = PAD_ConvertTrigger(left);
+        pad->triggerR = PAD_ConvertTrigger(right);
+        for (int button = GAMEPAD_BUTTON_LEFT_FACE_UP; button <= GAMEPAD_BUTTON_RIGHT_THUMB; button++) {
+            if (IsGamepadButtonDown(chan, button)) pad->button |= (1u << button);
+        }
+        pad->err = PAD_ERR_NONE;
+    }
+}
+//#endif
+
 typedef struct {
     uint32_t wpadButton;
     uint32_t mappingIndex;
@@ -29,8 +86,8 @@ typedef struct {
     WiiControllerKind kind;
     uint32_t channel;
     uint32_t held;
-    /*expansion_t expansion;
-    PADStatus padStatus;*/
+    //expansion_t expansion;
+    PADStatus padStatus;
     bool hasHeldInput;
     char description[64];
     char guid[64];
@@ -87,7 +144,7 @@ void WiiPadCfg_init(WiiGamepadConfig* config) {
     if (config == NULL) return;
     memset(config, 0, sizeof(*config));
     for (uint32_t i = 0u; i < WII_INPUT_CONTROLLER_COUNT; ++i) {
-        config->controllerKind[i] = i < 2u ? WII_CONTROLLER_WIIMOTE : WII_CONTROLLER_GAMECUBE;
+        config->controllerKind[i] = i < 2u ? WII_CONTROLLER_GAMECUBE : WII_CONTROLLER_GAMECUBE;
         config->controller[i].wiimoteSideways = true;
 
         config->controller[i].wiimote[WII_WIIMOTE_DPAD_LEFT] = VK_LEFT;
@@ -319,35 +376,35 @@ static void syncWiimoteController(GamepadSlot* slot, uint32_t held) {
 static void syncGameCubeController(GamepadSlot* slot, const PADStatus* status) {
     if (slot == NULL || status == NULL) return;
 
-    uint16_t held = status->button;
+    uint32_t held = status->button;
     float leftTrigger = normalizePadTrigger(status->triggerL);
     float rightTrigger = normalizePadTrigger(status->triggerR);
-    bool leftTriggerDown = (held & PAD_TRIGGER_L) != 0u || leftTrigger >= slot->triggerThreshold;
-    bool rightTriggerDown = (held & PAD_TRIGGER_R) != 0u || rightTrigger >= slot->triggerThreshold;
+    bool leftTriggerDown = (held & (1u << GAMEPAD_BUTTON_LEFT_TRIGGER_2)) != 0u || leftTrigger >= slot->triggerThreshold;
+    bool rightTriggerDown = (held & (1u << GAMEPAD_BUTTON_RIGHT_TRIGGER_2)) != 0u || rightTrigger >= slot->triggerThreshold;
 
     slot->axisValue[0] = normalizePadAxis(status->stickX);
-    slot->axisValue[1] = -normalizePadAxis(status->stickY);
+    slot->axisValue[1] = normalizePadAxis(status->stickY);
     slot->axisValue[2] = normalizePadAxis(status->substickX);
-    slot->axisValue[3] = -normalizePadAxis(status->substickY);
+    slot->axisValue[3] = normalizePadAxis(status->substickY);
 
-    syncGamepadButton(slot, 0, (held & PAD_BUTTON_A) != 0u, 1.0f);
-    syncGamepadButton(slot, 1, (held & PAD_BUTTON_B) != 0u, 1.0f);
-    syncGamepadButton(slot, 2, (held & PAD_BUTTON_X) != 0u, 1.0f);
-    syncGamepadButton(slot, 3, (held & PAD_BUTTON_Y) != 0u, 1.0f);
+    syncGamepadButton(slot, 0, (held & (1u << GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) != 0u, 1.0f);
+    syncGamepadButton(slot, 1, (held & (1u << GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) != 0u, 1.0f);
+    syncGamepadButton(slot, 2, (held & (1u << GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) != 0u, 1.0f);
+    syncGamepadButton(slot, 3, (held & (1u << GAMEPAD_BUTTON_RIGHT_FACE_UP)) != 0u, 1.0f);
     syncGamepadButton(
         slot, 4, leftTriggerDown, leftTriggerDown && leftTrigger > 0.0f ? leftTrigger : 1.0f);
     syncGamepadButton(
         slot, 5, rightTriggerDown, rightTriggerDown && rightTrigger > 0.0f ? rightTrigger : 1.0f);
     syncGamepadButton(slot, 6, false, 0.0f);
-    syncGamepadButton(slot, 7, (held & PAD_TRIGGER_Z) != 0u, 1.0f);
+    syncGamepadButton(slot, 7, (held & (1u << GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) != 0u, 1.0f);
     syncGamepadButton(slot, 8, false, 0.0f);
-    syncGamepadButton(slot, 9, (held & PAD_BUTTON_START) != 0u, 1.0f);
+    syncGamepadButton(slot, 9, (held & (1u << GAMEPAD_BUTTON_MIDDLE_RIGHT)) != 0u, 1.0f);
     syncGamepadButton(slot, 10, false, 0.0f);
     syncGamepadButton(slot, 11, false, 0.0f);
-    syncGamepadButton(slot, 12, (held & PAD_BUTTON_UP) != 0u || slot->axisValue[1] < -0.5f, 1.0f);
-    syncGamepadButton(slot, 13, (held & PAD_BUTTON_DOWN) != 0u || slot->axisValue[1] > 0.5f, 1.0f);
-    syncGamepadButton(slot, 14, (held & PAD_BUTTON_LEFT) != 0u || slot->axisValue[0] < -0.5f, 1.0f);
-    syncGamepadButton(slot, 15, (held & PAD_BUTTON_RIGHT) != 0u || slot->axisValue[0] > 0.5f, 1.0f);
+    syncGamepadButton(slot, 12, (held & (1u << GAMEPAD_BUTTON_LEFT_FACE_UP)) != 0u || slot->axisValue[1] < -0.5f, 1.0f);
+    syncGamepadButton(slot, 13, (held & (1u << GAMEPAD_BUTTON_LEFT_FACE_DOWN)) != 0u || slot->axisValue[1] > 0.5f, 1.0f);
+    syncGamepadButton(slot, 14, (held & (1u << GAMEPAD_BUTTON_LEFT_FACE_LEFT)) != 0u || slot->axisValue[0] < -0.5f, 1.0f);
+    syncGamepadButton(slot, 15, (held & (1u << GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) != 0u || slot->axisValue[0] > 0.5f, 1.0f);
     syncGamepadButton(slot, 16, false, 0.0f);
 }
 
@@ -500,7 +557,7 @@ static void accumulateClassicKeys(bool* keyboardDesired,
 }*/
 
 static void accumulateGameCubeKeys(bool* keyboardDesired,
-    const WiiControllerMappingSettings* mappings, uint16_t held, float axisX, float axisY,
+    const WiiControllerMappingSettings* mappings, uint32_t held, float axisX, float axisY,
     float cstickX, float cstickY, float triggerL, float triggerR) {
     if (keyboardDesired == NULL || mappings == NULL) return;
 
@@ -530,20 +587,20 @@ void WiiPad_poll(RunnerGamepadState* gamepads, bool* keyboardDesired, bool* outH
     if (outHomePressed != NULL) *outHomePressed = false;
     if (gamepads != NULL) RunnerGamepad_beginFrame(gamepads);
     const bool exposeControllersToRunner = gamepads != NULL;
-    WiiGamepadConfig defaultConfig;
+    /*WiiGamepadConfig defaultConfig;
     if (config == NULL) {
         WiiPadCfg_init(&defaultConfig);
         config = &defaultConfig;
-    }
+    }*/
     WiiControllerCandidate candidates[WII_CONTROLLER_CANDIDATE_COUNT];
     uint32_t candidateCount = 0u;
 
-    WPAD_ScanPads();
+    //WPAD_ScanPads();
 
     PADStatus padStatus[WII_GAMECUBE_CHANNEL_COUNT];
     memset(padStatus, 0, sizeof(padStatus));
     PAD_Read(padStatus);
-    PAD_Clamp(padStatus);
+    /*PAD_Clamp(padStatus);
 
     for (uint32_t channel = 0u; channel < WII_WPAD_CHANNEL_COUNT; ++channel) {
         uint32_t type = WPAD_EXP_NONE;
@@ -590,20 +647,20 @@ void WiiPad_poll(RunnerGamepadState* gamepads, bool* keyboardDesired, bool* outH
                 accumulateWiimoteKeys(keyboardDesired, mappings, held);
             }
         }
-    }
+    }*/
 
     for (uint32_t channel = 0u; channel < WII_GAMECUBE_CHANNEL_COUNT; ++channel) {
         if (padStatus[channel].err != PAD_ERR_NONE) {
             continue;
         }
 
-        uint16_t padHeld = padStatus[channel].button;
+        /*uint16_t padHeld = padStatus[channel].button;
         bool startHeld = (padHeld & PAD_BUTTON_START) != 0u;
         bool startDown = startHeld && !gGameCubeStartHeld[channel];
         gGameCubeStartHeld[channel] = startHeld;
         if (startDown) {
             if (outHomePressed != NULL) *outHomePressed = true;
-        }
+        }*/
 
         if (gamepads != NULL && candidateCount < WII_CONTROLLER_CANDIDATE_COUNT) {
             WiiControllerCandidate* candidate = &candidates[candidateCount++];

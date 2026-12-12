@@ -958,6 +958,7 @@ static void configureGxForVideoMode(WiiVideoState* video) {
     GX_SetColorUpdate(GX_TRUE);
     GX_SetAlphaUpdate(GX_TRUE);
     GX_SetDispCopyGamma(GX_GM_1_0);
+    ClearBackground(BLACK);
     GX_SetCopyClear((GXColor){0, 0, 0, 255}, 0x00FFFFFFu);
 }
 

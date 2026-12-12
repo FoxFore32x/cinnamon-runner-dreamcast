@@ -8,9 +8,9 @@
 #include <stdint.h>
 
 typedef struct {
-    GXRModeObj normalMode;
+    /*GXRModeObj normalMode;
     GXRModeObj lowResMode;
-    GXRModeObj* mode;
+    GXRModeObj* mode;*/
     bool lowResModeReady;
     bool lowResAllowed;
     void* framebuffers[2];

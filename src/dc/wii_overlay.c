@@ -11,11 +11,11 @@
 #define WII_OVERLAY_GRAY 0xAAAAAAu
 #define WII_OVERLAY_DARK_GRAY 0x707070u
 
-static const GXColor WII_MENU_BG = {24, 24, 24, 230};
-static const GXColor WII_MENU_BORDER = {255, 255, 255, 210};
+static const Color WII_MENU_BG = {24, 24, 24, 230};
+static const Color WII_MENU_BORDER = {255, 255, 255, 210};
 
-static void overlayDrawSolidRect(float x0, float y0, float x1, float y1, GXColor color) {
-    GX_SetNumTexGens(0);
+static void overlayDrawSolidRect(float x0, float y0, float x1, float y1, Color color) {
+    /*GX_SetNumTexGens(0);
     GX_SetNumTevStages(1);
     GX_SetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
     GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
@@ -36,11 +36,13 @@ static void overlayDrawSolidRect(float x0, float y0, float x1, float y1, GXColor
     GX_Color4u8(color.r, color.g, color.b, color.a);
     GX_Position3f32(x0, y1, 0.0f);
     GX_Color4u8(color.r, color.g, color.b, color.a);
-    GX_End();
+    GX_End();*/
+
+    DrawRectangle(x0, y0, x1, y1, color);
 }
 
 static void overlayDrawFramedRect(
-    float x, float y, float w, float h, float thickness, GXColor bg, GXColor border) {
+    float x, float y, float w, float h, float thickness, Color bg, Color border) {
     float x2 = x + w;
     float y2 = y + h;
     overlayDrawSolidRect(x, y, x2, y2, bg);
@@ -62,7 +64,7 @@ static void overlayBeginFontFrame(WiiOverlay* overlay) {
     WiiFont_beginFrame(overlay->font, WII_FRAMEBUFFER_WIDTH, WII_FRAMEBUFFER_HEIGHT);
     if (overlay->video == NULL) return;
 
-    float scale = overlay->video->horizontalScale > 0.0f ? overlay->video->horizontalScale : 1.0f;
+    /*float scale = overlay->video->horizontalScale > 0.0f ? overlay->video->horizontalScale : 1.0f;
     float offset = overlay->video->horizontalOffset;
     float width = (float)WII_FRAMEBUFFER_WIDTH * scale;
     Mtx44 projection;
@@ -70,13 +72,13 @@ static void overlayBeginFontFrame(WiiOverlay* overlay) {
         0.0f, 1.0f);
     GX_LoadProjectionMtx(projection, GX_ORTHOGRAPHIC);
     GX_SetViewport(offset, 0.0f, width + 0.05f, (float)WII_FRAMEBUFFER_HEIGHT + 0.05f, 0.0f, 1.0f);
-    GX_SetScissor((uint32_t)offset, 0u, (uint32_t)width, WII_FRAMEBUFFER_HEIGHT);
+    GX_SetScissor((uint32_t)offset, 0u, (uint32_t)width, WII_FRAMEBUFFER_HEIGHT);*/
 }
 
 static void overlayDrawCredits(WiiOverlay* overlay) {
     WiiFont_printScaled(overlay->font, 10.0f, 460.0f, 0.36f, WII_OVERLAY_DARK_GRAY,
         255u,
-        "Cinnamon created by Grayforz2468/Project Sunshine, fork of Butterscotch by MrPowerGamerBR "
+        "CinnamonDC created by Rosemary Peony, og:Grayforz2468/Project Sunshine, fork of Butterscotch by MrPowerGamerBR "
         "(https://mrpowergamerbr.com/)");
 }
 
@@ -94,24 +96,38 @@ static void overlayDrawChunkStats(WiiOverlay* overlay) {
 }
 
 static void overlayPresent(WiiOverlay* overlay) {
-    if (overlay == NULL || overlay->video == NULL ||
+    /*if (overlay == NULL || overlay->video == NULL ||
         overlay->video->framebuffers[overlay->video->framebufferIndex] == NULL)
         return;
+
     GX_SetCopyClear((GXColor){0, 0, 0, 255}, 0x00FFFFFFu);
     GX_CopyDisp(overlay->video->framebuffers[overlay->video->framebufferIndex], GX_TRUE);
     GX_DrawDone();
     VIDEO_SetNextFramebuffer(overlay->video->framebuffers[overlay->video->framebufferIndex]);
     VIDEO_Flush();
     VIDEO_WaitVSync();
-    overlay->video->framebufferIndex ^= 1u;
+    overlay->video->framebufferIndex ^= 1u;*/
+
+    if (overlay == NULL)
+            return;
+    
+    EndDrawing();
+
 }
 
 static void overlayBeginFrame(WiiOverlay* overlay) {
-    GX_SetCopyClear((GXColor){0, 0, 0, 255}, 0x00FFFFFFu);
+    /*GX_SetCopyClear((GXColor){0, 0, 0, 255}, 0x00FFFFFFu);
     GX_SetViewport(0.0f, 0.0f, (float)WII_FRAMEBUFFER_WIDTH + 0.05f,
         (float)WII_FRAMEBUFFER_HEIGHT + 0.05f, 0.0f, 1.0f);
     GX_SetScissor(0, 0, WII_FRAMEBUFFER_WIDTH, WII_FRAMEBUFFER_HEIGHT);
     GX_InvalidateTexAll();
+    overlayBeginFontFrame(overlay);*/
+
+    if (overlay == NULL)
+        return;
+
+    BeginDrawing();
+    ClearBackground(BLACK);
     overlayBeginFontFrame(overlay);
 }
 
@@ -239,7 +255,7 @@ void WiiOverlay_drawHomeMenu(WiiOverlay* overlay, int selectedIndex) {
 
     overlayBeginFrame(overlay);
     overlayDrawSolidRect(0.0f, 0.0f, (float)WII_FRAMEBUFFER_WIDTH,
-        (float)WII_FRAMEBUFFER_HEIGHT, (GXColor){0, 0, 0, 150});
+        (float)WII_FRAMEBUFFER_HEIGHT, (Color){0, 0, 0, 150});
 
     float menuX = 112.0f;
     float menuY = 138.0f;
@@ -256,7 +272,7 @@ void WiiOverlay_drawHomeMenu(WiiOverlay* overlay, int selectedIndex) {
         bool selected = i == selectedIndex;
         if (selected) {
             overlayDrawSolidRect(menuX + 18.0f, optionY - 5.0f, menuX + menuW - 18.0f,
-                optionY + 23.0f, (GXColor){48, 48, 48, 230});
+                optionY + 23.0f, (Color){48, 48, 48, 230});
             overlayBeginFontFrame(overlay);
         }
         uint32_t color = selected ? WII_OVERLAY_TITLE_COLOR : WII_OVERLAY_GRAY;
@@ -282,7 +298,7 @@ void WiiOverlay_drawSettings(WiiOverlay* overlay, int selectedIndex,
 
     overlayBeginFrame(overlay);
     overlayDrawSolidRect(0.0f, 0.0f, (float)WII_FRAMEBUFFER_WIDTH,
-        (float)WII_FRAMEBUFFER_HEIGHT, (GXColor){0, 0, 0, 150});
+        (float)WII_FRAMEBUFFER_HEIGHT, (Color){0, 0, 0, 150});
 
     float menuX = 96.0f;
     float menuY = 108.0f;
@@ -315,7 +331,7 @@ void WiiOverlay_drawSettings(WiiOverlay* overlay, int selectedIndex,
         bool selected = i == selectedIndex;
         if (selected) {
             overlayDrawSolidRect(menuX + 18.0f, optionY - 5.0f, menuX + menuW - 18.0f,
-                optionY + 23.0f, (GXColor){48, 48, 48, 230});
+                optionY + 23.0f, (Color){48, 48, 48, 230});
             overlayBeginFontFrame(overlay);
         }
         uint32_t color = selected ? WII_OVERLAY_TITLE_COLOR : WII_OVERLAY_GRAY;
@@ -354,9 +370,9 @@ void WiiOverlay_statusCallback(
     float barY = 300.0f;
     float barW = 400.0f;
     float barH = 20.0f;
-    overlayDrawSolidRect(barX, barY, barX + barW, barY + barH, (GXColor){64, 64, 64, 255});
+    overlayDrawSolidRect(barX, barY, barX + barW, barY + barH, (Color){64, 64, 64, 255});
     overlayDrawSolidRect(
-        barX, barY, barX + barW * progress, barY + barH, (GXColor){255, 204, 0, 255});
+        barX, barY, barX + barW * progress, barY + barH, (Color){255, 204, 0, 255});
     overlayBeginFontFrame(overlay);
 
     char percentText[8];
