@@ -23,6 +23,7 @@
 #include <ogc/system.h>
 #include <ogc/lwp_watchdog.h>
 #include <wiiuse/wpad.h>*/
+#include <kos.h>
 #include <raylib/raylib.h>
 #include <malloc.h>
 #include <stdio.h>
@@ -48,6 +49,8 @@
 #define WII_DEFAULT_GAME_DIRECTORY "cinnamon"
 #define WII_SETTINGS_PATH "cinnamon_settings.json"
 #define WII_ATLAS_TEXTURE_CACHE_SIZE_MAX_MB 32
+
+#define gettime() __dreamcast_get_ticks().secs
 
 typedef enum {
     WII_EXIT_NONE = 0,
@@ -130,14 +133,12 @@ typedef struct {
 
 static volatile uint32_t gWiiRetraceCount;
 
-static void trackWiiRetrace(u32 retraceCount) {
+/*static void trackWiiRetrace(u32 retraceCount) {
     gWiiRetraceCount = retraceCount;
-}
+}*/
 
 static float ticksToMs(uint64_t startTicks, uint64_t endTicks) {
-    return endTicks >= startTicks
-        ? (float)((double)ticks_to_microsecs(endTicks - startTicks) / 1000.0)
-        : 0.0f;
+    return endTicks >= startTicks ? (float)((double)ticks_to_microsecs(endTicks - startTicks) / 1000.0) : 0.0f;
 }
 
 static void updateDebugFps(WiiDebugStats* stats, uint64_t frameStartTicks) {
@@ -204,7 +205,7 @@ static void syncMouseButton(RunnerMouseState* mouse, bool* held, int32_t button,
     *held = down;
 }
 
-static void syncWiimoteMouse(Runner* runner, bool* leftHeld) {
+/*static void syncWiimoteMouse(Runner* runner, bool* leftHeld) {
     if (runner == NULL || runner->mouse == NULL) return;
 
     RunnerMouse_beginFrame(runner->mouse);
@@ -228,7 +229,7 @@ static void syncWiimoteMouse(Runner* runner, bool* leftHeld) {
     }
 
     syncMouseButton(runner->mouse, leftHeld, GML_MB_LEFT, false);
-}
+}*/
 
 static bool pollInput(Runner* runner, bool* held, const WiiRunnerSettings* settings) {
     static bool mouseLeftHeld = false;
@@ -243,7 +244,7 @@ static bool pollInput(Runner* runner, bool* held, const WiiRunnerSettings* setti
 
     WiiPad_poll(
         gamepads, desired, &systemHomePressed, settings != NULL ? &settings->gamepadConfig : NULL);
-    syncWiimoteMouse(runner, &mouseLeftHeld);
+    //syncWiimoteMouse(runner, &mouseLeftHeld);
 
     for (int32_t key = 0; key < GML_KEY_COUNT; ++key) {
         syncKey(runner != NULL ? runner->keyboard : NULL, held, key, desired[key]);
@@ -609,7 +610,7 @@ static void primeHomePad(void) {
     PADStatus padStatus[4];
     memset(padStatus, 0, sizeof(padStatus));
     PAD_Read(padStatus);
-    PAD_Clamp(padStatus);
+    //PAD_Clamp(padStatus);
 
     for (uint32_t channel = 0u; channel < 4u; ++channel) {
         gHomeMenuPadHeld[channel] =
@@ -626,10 +627,10 @@ static void pollHomeMenuControls(WiiHomeMenuInput* input) {
     PADStatus padStatus[4];
     memset(padStatus, 0, sizeof(padStatus));
     PAD_Read(padStatus);
-    PAD_Clamp(padStatus);
+    //PAD_Clamp(padStatus);
 
     for (uint32_t channel = 0u; channel < 4u; ++channel) {
-        uint32_t wpadDown = WPAD_ButtonsDown((s32)channel);
+        /*uint32_t wpadDown = WPAD_ButtonsDown((s32)channel);
         input->up = input->up || (wpadDown & WPAD_BUTTON_RIGHT) != 0u ||
                     (wpadDown & WPAD_CLASSIC_BUTTON_UP) != 0u;
         input->down = input->down || (wpadDown & WPAD_BUTTON_LEFT) != 0u ||
@@ -644,21 +645,21 @@ static void pollHomeMenuControls(WiiHomeMenuInput* input) {
         input->cancel = input->cancel || (wpadDown & WPAD_BUTTON_HOME) != 0u ||
                         (wpadDown & WPAD_BUTTON_B) != 0u || (wpadDown & WPAD_BUTTON_1) != 0u ||
                         (wpadDown & WPAD_CLASSIC_BUTTON_HOME) != 0u ||
-                        (wpadDown & WPAD_CLASSIC_BUTTON_B) != 0u;
+                        (wpadDown & WPAD_CLASSIC_BUTTON_B) != 0u;*/
 
         uint16_t padHeld = padStatus[channel].err == PAD_ERR_NONE ? padStatus[channel].button : 0u;
         uint16_t padDown = (uint16_t)(padHeld & (uint16_t)~gHomeMenuPadHeld[channel]);
         gHomeMenuPadHeld[channel] = padHeld;
-        bool padStartHeld = (padHeld & PAD_BUTTON_START) != 0u;
+        bool padStartHeld = (padHeld & (1u << GAMEPAD_BUTTON_MIDDLE_RIGHT)) != 0u;
         if (!padStartHeld) gHomeMenuPadStartSuppressed[channel] = false;
         bool padStartDown =
-            (padDown & PAD_BUTTON_START) != 0u && !gHomeMenuPadStartSuppressed[channel];
-        input->up = input->up || (padDown & PAD_BUTTON_UP) != 0u;
-        input->down = input->down || (padDown & PAD_BUTTON_DOWN) != 0u;
-        input->left = input->left || (padDown & PAD_BUTTON_LEFT) != 0u;
-        input->right = input->right || (padDown & PAD_BUTTON_RIGHT) != 0u;
-        input->confirm = input->confirm || (padDown & PAD_BUTTON_A) != 0u;
-        input->cancel = input->cancel || padStartDown || (padDown & PAD_BUTTON_B) != 0u;
+            (padDown & (1u << GAMEPAD_BUTTON_MIDDLE_RIGHT)) != 0u && !gHomeMenuPadStartSuppressed[channel];
+        input->up = input->up || (padDown & (1u << GAMEPAD_BUTTON_LEFT_FACE_UP)) != 0u;
+        input->down = input->down || (padDown & (1u << GAMEPAD_BUTTON_LEFT_FACE_DOWN)) != 0u;
+        input->left = input->left || (padDown & (1u << GAMEPAD_BUTTON_LEFT_FACE_LEFT)) != 0u;
+        input->right = input->right || (padDown & (1u << GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) != 0u;
+        input->confirm = input->confirm || (padDown & (1u << GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) != 0u;
+        input->cancel = input->cancel || padStartDown || (padDown & (1u << GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) != 0u;
     }
 }
 
@@ -811,6 +812,7 @@ static uint32_t clampU32(uint32_t value, uint32_t minValue, uint32_t maxValue) {
     return value;
 }
 
+/*
 static uint32_t getViMaxWidth(const GXRModeObj* mode) {
     switch (mode != NULL ? (mode->viTVMode >> 2u) : VI_NTSC) {
     case VI_PAL:
@@ -848,12 +850,12 @@ static uint32_t getRefreshRate(const GXRModeObj* mode) {
         return 60u;
     }
 }
-
+*/
 static void waitForGameFrameVsyncs(WiiFramePacer* pacer, const WiiVideoState* video,
     const Runner* runner, uint32_t frameStartRetrace) {
     if (pacer == NULL || video == NULL || runner == NULL) return;
 
-    uint32_t refreshRate = getRefreshRate(video->mode);
+    /*uint32_t refreshRate = getRefreshRate(video->mode);
     uint32_t gameSpeed = runner->currentRoom != NULL && runner->currentRoom->speed > 0u
         ? runner->currentRoom->speed
         : 30u;
@@ -872,10 +874,10 @@ static void waitForGameFrameVsyncs(WiiFramePacer* pacer, const WiiVideoState* vi
 
     while ((uint32_t)(gWiiRetraceCount - frameStartRetrace) < targetRetraces) {
         VIDEO_WaitVSync();
-    }
+    }*/
 }
 
-static uint32_t getLowResTvMode(const GXRModeObj* preferred) {
+/*static uint32_t getLowResTvMode(const GXRModeObj* preferred) {
     switch (preferred != NULL ? (preferred->viTVMode >> 2u) : VI_NTSC) {
     case VI_PAL:
     case VI_DEBUG_PAL:
@@ -936,11 +938,11 @@ static bool prepareWiiVideoModes(WiiVideoState* video) {
     video->lowResModeReady = false;
     video->lowResAllowed = VIDEO_GetVideoScanMode() != VI_PROGRESSIVE;
     return true;
-}
+}*/
 
 static void configureGxForVideoMode(WiiVideoState* video) {
-    if (video == NULL || video->mode == NULL) return;
-    GXRModeObj* rmode = video->mode;
+    if (video == NULL /*|| video->mode == NULL*/) return;
+    /*GXRModeObj* rmode = video->mode;
     float yScale = (float)rmode->xfbHeight / (float)rmode->efbHeight;
     GX_SetDispCopyYScale(yScale);
     video->xfbHeight = rmode->xfbHeight;
@@ -958,11 +960,11 @@ static void configureGxForVideoMode(WiiVideoState* video) {
     GX_SetColorUpdate(GX_TRUE);
     GX_SetAlphaUpdate(GX_TRUE);
     GX_SetDispCopyGamma(GX_GM_1_0);
+    GX_SetCopyClear((GXColor){0, 0, 0, 255}, 0x00FFFFFFu);*/
     ClearBackground(BLACK);
-    GX_SetCopyClear((GXColor){0, 0, 0, 255}, 0x00FFFFFFu);
 }
 
-static bool wiiVideoIsProgressive(const GXRModeObj* mode) {
+/*static bool wiiVideoIsProgressive(const GXRModeObj* mode) {
     if (mode == NULL) return false;
     uint32_t scanMode = mode->viTVMode & 3u;
     return scanMode == VI_NON_INTERLACE || scanMode == VI_PROGRESSIVE;
@@ -1020,7 +1022,7 @@ static void applyWiiVideoMode(WiiVideoState* video, bool lowRes) {
     VIDEO_SetBlack(FALSE);
     VIDEO_Flush();
     VIDEO_WaitVSync();
-}
+}*/
 
 static bool isUndertaleSession(const WiiGameSession* session) {
     if (session == NULL || session->dataWin == NULL) return false;
@@ -1043,9 +1045,10 @@ static bool useLowResGameplay(
 
 static bool useFourThreeOutput(
     const WiiVideoState* video, const WiiRunnerSettings* settings) {
-    (void)settings;
+    /*(void)settings;
     if (video == NULL || video->lowResActive) return false;
-    return CONF_GetAspectRatio() == CONF_ASPECT_16_9;
+    return CONF_GetAspectRatio() == CONF_ASPECT_16_9;*/
+    return true;
 }
 
 static WiiPresentationRect getWiiPresentationRect(const WiiVideoState* video,
@@ -1076,22 +1079,25 @@ static WiiPresentationRect getWiiPresentationRect(const WiiVideoState* video,
     return rect;
 }
 
-static void applyWiiAspect(WiiRunnerSettings* settings) {
+/*static void applyWiiAspect(WiiRunnerSettings* settings) {
     if (settings == NULL) return;
     if (CONF_GetAspectRatio() == CONF_ASPECT_16_9)
         settings->aspectRatioMode = WII_ASPECT_RATIO_STRETCH;
-}
+}*/
 
 static bool initVideo(WiiVideoState* video) {
     if (video == NULL) return false;
     memset(video, 0, sizeof(*video));
 
-    VIDEO_Init();
+    InitWindow(640, 480, "CinnamonDC");
+    SetTargetFPS(60);
+
+    /*VIDEO_Init();
     VIDEO_SetPostRetraceCallback(trackWiiRetrace);
     if (!prepareWiiVideoModes(video)) return false;
-    video->mode = &video->normalMode;
+    video->mode = &video->normalMode;*/
     updateWiiScale(video);
-    GXRModeObj* rmode = video->mode;
+    /*GXRModeObj* rmode = video->mode;
     video->framebufferSize = VIDEO_GetFrameBufferSize(rmode);
 
     for (uint32_t i = 0u; i < 2u; ++i) {
@@ -1110,34 +1116,36 @@ static bool initVideo(WiiVideoState* video) {
     video->fifo = memalign(32, WII_GX_FIFO_SIZE);
     if (video->fifo == NULL) return false;
     memset(video->fifo, 0, WII_GX_FIFO_SIZE);
-    GX_Init(video->fifo, WII_GX_FIFO_SIZE);
+    GX_Init(video->fifo, WII_GX_FIFO_SIZE);*/
 
     configureGxForVideoMode(video);
 
-    GX_CopyDisp(video->framebuffers[video->framebufferIndex], GX_TRUE);
+    /*GX_CopyDisp(video->framebuffers[video->framebufferIndex], GX_TRUE);
     GX_DrawDone();
     VIDEO_SetNextFramebuffer(video->framebuffers[video->framebufferIndex]);
     VIDEO_Flush();
     VIDEO_WaitVSync();
-    video->framebufferIndex ^= 1u;
+    video->framebufferIndex ^= 1u;*/
     return true;
 }
 
 static void presentVideo(
     WiiVideoState* video, WiiRenderer* renderer, float* presentMs) {
     if (presentMs != NULL) *presentMs = 0.0f;
-    if (video == NULL || video->mode == NULL ||
-        video->framebuffers[video->framebufferIndex] == NULL)
+    if (video == NULL /*|| video->mode == NULL ||video->framebuffers[video->framebufferIndex] == NULL*/)
         return;
     uint64_t presentStartTicks = presentMs != NULL ? gettime() : 0u;
-    GX_present(renderer, video->framebuffers[video->framebufferIndex],
-        video->mode->fbWidth, video->mode->efbHeight, video->mode->xfbHeight);
+    BeginDrawing();
+    ClearBackground(BLACK);
+
+    GX_present(renderer, video->framebuffers[video->framebufferIndex], WII_FRAMEBUFFER_WIDTH, WII_FRAMEBUFFER_HEIGHT, WII_FRAMEBUFFER_HEIGHT);
     if (presentMs != NULL) *presentMs = ticksToMs(presentStartTicks, gettime());
 
-    VIDEO_SetNextFramebuffer(video->framebuffers[video->framebufferIndex]);
+    EndDrawing();
+    /*VIDEO_SetNextFramebuffer(video->framebuffers[video->framebufferIndex]);
     VIDEO_Flush();
     VIDEO_WaitVSync();
-    video->framebufferIndex ^= 1u;
+    video->framebufferIndex ^= 1u;*/
 }
 
 static void sessionDestroy(WiiGameSession* session) {
@@ -1153,6 +1161,7 @@ static void sessionDestroy(WiiGameSession* session) {
     DataWin_free(session->dataWin);
     free(session->dataWinPath);
     memset(session, 0, sizeof(*session));
+    CloseWindow();
 }
 
 static bool sessionLoad(WiiGameSession* session, const char* dataWinPath, char** gameArgs,
@@ -1311,12 +1320,12 @@ typedef enum {
 } WiiFrameAction;
 
 static void appInitControllers(void) {
-    PAD_Init();
+    /*PAD_Init();
     WPAD_Init();
     for (uint32_t channel = 0u; channel < WII_INPUT_CONTROLLER_COUNT; ++channel) {
         WPAD_SetDataFormat((s32)channel, WPAD_FMT_BTNS_ACC_IR);
         WPAD_SetVRes((s32)channel, WII_FRAMEBUFFER_WIDTH, WII_FRAMEBUFFER_HEIGHT);
-    }
+    }*/
 }
 
 static int selectInitialGame(WiiOverlay* overlay, char* const* gamePaths, int gameCount) {
@@ -1325,7 +1334,7 @@ static int selectInitialGame(WiiOverlay* overlay, char* const* gamePaths, int ga
 
     int selected = 0;
     primeHomePad();
-    WPAD_ScanPads();
+    //WPAD_ScanPads();
     for (;;) {
         WiiOverlay_drawGameSelector(overlay, gamePaths, gameCount, selected);
         WiiHomeMenuInput input;
@@ -1365,7 +1374,7 @@ static bool appInit(WiiApplication* app, int argc, char** argv) {
     logSetEnabled(false);
     logInit();
     logEvent("boot", "main start argc=%ld", (long)argc);
-    applyWiiAspect(&app->settings);
+    //applyWiiAspect(&app->settings);
     if (app->overlayPtr != NULL) {
         WiiOverlay_drawStatusScreen(app->overlayPtr, NULL, "Locating data.win...", false);
     }
@@ -1443,7 +1452,7 @@ static bool appRunHomeMenuFrame(WiiApplication* app) {
         return true;
     }
     if (action == WII_HOME_MENU_ACTION_SETTINGS_CHANGED) {
-        applyWiiAspect(&app->settings);
+        //applyWiiAspect(&app->settings);
         settingsSave(&app->settings, app->settingsPath);
         if (app->debugStatsVisible != app->settings.debugStatsEnabled) {
             memset(&app->debugStats, 0, sizeof(app->debugStats));
@@ -1514,12 +1523,8 @@ static void appUpdateGameplayFrame(WiiApplication* app, WiiGameplayFrame* frame)
     Runner* runner = frame->runner;
 
     applyWiiVideoMode(&app->video, useLowResGameplay(&app->session, &app->settings));
-    frame->outputW = app->video.mode != NULL && app->video.mode->fbWidth > 0u
-        ? (int32_t)app->video.mode->fbWidth
-        : WII_FRAMEBUFFER_WIDTH;
-    frame->outputH = app->video.mode != NULL && app->video.mode->efbHeight > 0u
-        ? (int32_t)app->video.mode->efbHeight
-        : WII_FRAMEBUFFER_HEIGHT;
+    frame->outputW = WII_FRAMEBUFFER_WIDTH;
+    frame->outputH = WII_FRAMEBUFFER_HEIGHT;
     frame->windowW = app->video.lowResActive ? WII_LOW_RES_LOGICAL_WIDTH : frame->outputW;
     frame->windowH = app->video.lowResActive ? WII_LOW_RES_LOGICAL_HEIGHT : frame->outputH;
     runner->deltaTime = ticks_to_microsecs(frame->frameStartTicks - app->lastTicks);
@@ -1659,7 +1664,7 @@ static int appShutdown(WiiApplication* app) {
     WiiFont_destroy(app->debugFont);
     WiiOverlay_destroy(app->overlayPtr);
     sessionDestroy(&app->session);
-    if (app->exitMode == WII_EXIT_HOMEBREW_CHANNEL) {
+    /*if (app->exitMode == WII_EXIT_HOMEBREW_CHANNEL) {
         VIDEO_SetBlack(TRUE);
         VIDEO_Flush();
         VIDEO_WaitVSync();
@@ -1677,7 +1682,7 @@ static int appShutdown(WiiApplication* app) {
         logClose();
         SYS_ResetSystem(SYS_RETURNTOMENU, 0, 0);
         return 0;
-    }
+    }*/
     free(app->settingsPath);
     logEvent("exit", "main exit code=%d", app->exitCode);
     logClose();

@@ -17,8 +17,8 @@ static char gLogPath[DC_LOG_PATH_SIZE] = "runner_log.txt";
 static char gLogBuffer[DC_LOG_BUFFER_SIZE];
 
 static double logTicksToMs(uint64_t ticks) {
-    //return (double)ticks_to_microsecs(ticks) / 1000.0;
-    return (double)__dreamcast_get_ticks() * 1000;
+    return (double)ticks_to_microsecs(ticks) / 1000.0;
+    //return (double)__dreamcast_get_ticks().ticks * 1000;
 }
 
 static void logOpenIfNeeded(bool truncate) {

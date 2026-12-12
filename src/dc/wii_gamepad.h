@@ -89,6 +89,24 @@ typedef struct {
     WiiControllerMappingSettings controller[WII_INPUT_CONTROLLER_COUNT];
 } WiiGamepadConfig;
 
+//#if defined(__DREAMCAST__)
+typedef struct {
+    uint32_t button;
+    int8_t stickX;
+    int8_t stickY;
+    int8_t substickX;
+    int8_t substickY;
+    uint8_t triggerL;
+    uint8_t triggerR;
+    uint8_t analogA;
+    uint8_t analogB;
+    uint32_t err;
+} PADStatus;
+
+#define PAD_ERR_NONE           0
+#define PAD_ERR_NO_CONTROLLER  1
+//#endif
+
 void WiiPad_poll(RunnerGamepadState* gamepads, bool* keyboardDesired, bool* outHomePressed,
     const WiiGamepadConfig* config);
 

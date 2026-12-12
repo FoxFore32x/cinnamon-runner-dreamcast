@@ -16,22 +16,6 @@
 #define WII_DEG_TO_RAD 0.01745329251994329577f
 
 //#if defined(__DREAMCAST__)
-typedef struct {
-    uint32_t button;
-    int8_t stickX;
-    int8_t stickY;
-    int8_t substickX;
-    int8_t substickY;
-    uint8_t triggerL;
-    uint8_t triggerR;
-    uint8_t analogA;
-    uint8_t analogB;
-    uint32_t err;
-} PADStatus;
-
-#define PAD_ERR_NONE           0
-#define PAD_ERR_NO_CONTROLLER  1
-
 static float PAD_Clamp(float value, float min, float max){
     if (value < min) return min;
     if (value > max) return max;
@@ -677,9 +661,9 @@ void WiiPad_poll(RunnerGamepadState* gamepads, bool* keyboardDesired, bool* outH
         if (!exposeControllersToRunner) {
             const WiiControllerMappingSettings* mappings = getControllerMappings(config, channel);
             float axisX = normalizePadAxis(padStatus[channel].stickX);
-            float axisY = -normalizePadAxis(padStatus[channel].stickY);
+            float axisY = normalizePadAxis(padStatus[channel].stickY);
             float cstickX = normalizePadAxis(padStatus[channel].substickX);
-            float cstickY = -normalizePadAxis(padStatus[channel].substickY);
+            float cstickY = normalizePadAxis(padStatus[channel].substickY);
             float triggerL = normalizePadTrigger(padStatus[channel].triggerL);
             float triggerR = normalizePadTrigger(padStatus[channel].triggerR);
             accumulateGameCubeKeys(keyboardDesired, mappings, padStatus[channel].button, axisX,
