@@ -1133,9 +1133,6 @@ static void presentVideo(
     if (video == NULL /*|| video->mode == NULL ||video->framebuffers[video->framebufferIndex] == NULL*/)
         return;
     uint64_t presentStartTicks = presentMs != NULL ? gettime() : 0u;
-    BeginDrawing();
-    ClearBackground(BLACK);
-
     GX_present(renderer, video->framebuffers[video->framebufferIndex], WII_FRAMEBUFFER_WIDTH, WII_FRAMEBUFFER_HEIGHT, WII_FRAMEBUFFER_HEIGHT);
     if (presentMs != NULL) *presentMs = ticksToMs(presentStartTicks, gettime());
 
@@ -1567,6 +1564,8 @@ static void appDrawGameplayFrame(WiiApplication* app, WiiGameplayFrame* frame) {
     Runner* runner = frame->runner;
     Renderer* renderer = frame->renderer;
     uint64_t drawStartTicks = app->debugStatsVisible ? gettime() : 0u;
+    BeginDrawing();
+    ClearBackground(BLACK);
     Runner_drawPre(runner, frame->gameW, frame->gameH);
     Runner_beginFrame(runner, frame->gameW, frame->gameH, frame->windowW, frame->windowH,
         frame->outputW, frame->outputH);
