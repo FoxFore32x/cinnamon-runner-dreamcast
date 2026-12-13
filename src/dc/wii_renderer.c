@@ -84,8 +84,8 @@ typedef struct {
     uint32_t palette[256];
     uint64_t lastUse;
     uint32_t lastLoadAttemptFrame;
-    GXTexObj texObj;
-    GXTlutObj tlutObj;
+    Texture2D texObj;
+    //GXTlutObj tlutObj;
     bool gxReady;
     bool loadFailed;
 } WiiTexturePage;
@@ -204,7 +204,7 @@ typedef struct {
     uint32_t texFormat;
     uint32_t textureSize;
     uint8_t* pixels;
-    GXTexObj texObj;
+    Texture2D texObj;
     bool textureReady;
     bool dirty;
     bool hasContents;
@@ -499,6 +499,20 @@ static bool GX_atlasRangeInRam(
     return true;
 }
 
+static bool Raylib_uploadTexture(WiiTexturePage* page) {
+    Image image = {
+        .data = (void*)page->ci8Data,
+        .width = (int)page->paddedWidth,
+        .height = (int)page->paddedHeight,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+    };
+
+    page->texObj = LoadTextureFromImage(image);
+
+    return page->texObj.id != 0;
+}
+
 static uint32_t GX_rgb5a3ToRgba(uint16_t v) {
     uint8_t r;
     uint8_t g;
@@ -538,11 +552,12 @@ static bool GX_storeCi8Texture(
     page->paddedWidth = paddedWidth;
     page->paddedHeight = paddedHeight;
     page->format = WII_NATIVE_TEXFMT_CI8;
-    DCFlushRange(data, dataSize);
+    /*DCFlushRange(data, dataSize);
     GX_InitTlutObj(&page->tlutObj, data, GX_TL_RGB5A3, 256);
     GX_InitTexObjCI(&page->texObj, data + WII_CI8_TLUT_BYTES, (uint16_t)paddedWidth,
         (uint16_t)paddedHeight, GX_TF_CI8, GX_CLAMP, GX_CLAMP, GX_FALSE, GX_TLUT0);
-    GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);
+    GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);*/
+    Raylib_uploadTexture(page);
     page->gxReady = true;
     return true;
 }
@@ -568,11 +583,12 @@ static bool GX_storeCi4Texture(
     page->paddedWidth = paddedWidth;
     page->paddedHeight = paddedHeight;
     page->format = WII_NATIVE_TEXFMT_CI4;
-    DCFlushRange(data, dataSize);
+    /*DCFlushRange(data, dataSize);
     GX_InitTlutObj(&page->tlutObj, data, GX_TL_RGB5A3, 16);
     GX_InitTexObjCI(&page->texObj, data + WII_CI4_TLUT_BYTES, (uint16_t)paddedWidth,
         (uint16_t)paddedHeight, GX_TF_CI4, GX_CLAMP, GX_CLAMP, GX_FALSE, GX_TLUT0);
-    GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);
+    GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);*/
+    Raylib_uploadTexture(page);
     page->gxReady = true;
     return true;
 }
@@ -591,10 +607,11 @@ static bool GX_storeCmprTexture(
     page->paddedWidth = paddedWidth;
     page->paddedHeight = paddedHeight;
     page->format = WII_NATIVE_TEXFMT_CMPR;
-    DCFlushRange(data, dataSize);
+    /*DCFlushRange(data, dataSize);
     GX_InitTexObj(&page->texObj, data, (uint16_t)paddedWidth, (uint16_t)paddedHeight, GX_TF_CMPR,
         GX_CLAMP, GX_CLAMP, GX_FALSE);
-    GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);
+    GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);*/
+    Raylib_uploadTexture(page);
     page->gxReady = true;
     return true;
 }
@@ -613,10 +630,11 @@ static bool GX_storeRgb5a3Texture(
     page->paddedWidth = paddedWidth;
     page->paddedHeight = paddedHeight;
     page->format = WII_NATIVE_TEXFMT_RGB5A3;
-    DCFlushRange(data, dataSize);
+    /*DCFlushRange(data, dataSize);
     GX_InitTexObj(&page->texObj, data, (uint16_t)paddedWidth, (uint16_t)paddedHeight, GX_TF_RGB5A3,
         GX_CLAMP, GX_CLAMP, GX_FALSE);
-    GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);
+    GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);*/
+    Raylib_uploadTexture(page);
     page->gxReady = true;
     return true;
 }
@@ -1507,47 +1525,68 @@ static uint16_t GX_alignSurfaceDim(int32_t value) {
     return v > UINT16_MAX ? UINT16_MAX : (uint16_t)v;
 }
 
-static uint32_t GX_surfaceTextureSize(
+/*static uint32_t GX_surfaceTextureSize(
     uint16_t width, uint16_t height, uint32_t texFormat) {
-    return GX_GetTexBufferSize(width, height, texFormat, GX_FALSE, 0);
-}
+    //return GX_GetTexBufferSize(width, height, texFormat, GX_FALSE, 0);
+    return (uint32_t)width * height * 4u;
+}*/
 
 static void GX_initSurfaceTexture(WiiSurface* surface) {
     if (surface == NULL || surface->pixels == NULL || surface->texWidth == 0u ||
         surface->texHeight == 0u)
         return;
-    GX_InitTexObj(&surface->texObj, surface->pixels, surface->texWidth, surface->texHeight,
+    /*GX_InitTexObj(&surface->texObj, surface->pixels, surface->texWidth, surface->texHeight,
         surface->texFormat, GX_CLAMP, GX_CLAMP, GX_FALSE);
-    GX_InitTexObjFilterMode(&surface->texObj, GX_NEAR, GX_NEAR);
+    GX_InitTexObjFilterMode(&surface->texObj, GX_NEAR, GX_NEAR);*/
+    Image image = {
+        .data = surface->pixels,
+        .width = surface->texWidth,
+        .height = surface->texHeight,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+    };
+
+    surface->texObj = LoadTextureFromImage(image);
+
+    if (surface->texObj.id == 0)
+        return;
+
+    SetTextureFilter(surface->texObj, TEXTURE_FILTER_POINT);
+    SetTextureWrap(surface->texObj, TEXTURE_WRAP_CLAMP);
+
     surface->textureReady = true;
 }
 
 static void GX_syncSurfaceStorage(WiiRenderer* renderer) {
-    GX_flushBatch(renderer);
+    /*GX_flushBatch(renderer);
     GX_DrawDone();
-    GX_InvalidateTexAll();
+    GX_InvalidateTexAll();*/
 }
 
 static bool GX_allocSurfacePixels(
     WiiRenderer* renderer, WiiSurface* surface, int32_t width, int32_t height,
     uint32_t texFormat) {
     if (surface == NULL || width <= 0 || height <= 0) return false;
-    uint16_t texWidth = GX_alignSurfaceDim(width);
-    uint16_t texHeight = GX_alignSurfaceDim(height);
-    uint32_t textureSize = GX_surfaceTextureSize(texWidth, texHeight, texFormat);
-    if (textureSize == 0u) return false;
-    uint8_t* pixels = memalign(32, textureSize);
+    /*uint16_t texWidth = GX_alignSurfaceDim(width);
+    uint16_t texHeight = GX_alignSurfaceDim(height);*/
+    size_t textureSize = (size_t)width * height * 4u;
+    //if (textureSize == 0u) return false;
+    uint8_t* pixels = calloc(1, textureSize);
     if (pixels == NULL) return false;
     memset(pixels, 0, textureSize);
-    DCFlushRange(pixels, textureSize);
+    //DCFlushRange(pixels, textureSize);
+    if (surface->textureReady) {
+        UnloadTexture(surface->texObj);
+        surface->textureReady = false;
+    }
     if (surface->pixels != NULL) GX_syncSurfaceStorage(renderer);
     free(surface->pixels);
     surface->width = width;
     surface->height = height;
-    surface->texWidth = texWidth;
-    surface->texHeight = texHeight;
+    surface->texWidth = width;
+    surface->texHeight = height;
     surface->texFormat = texFormat;
-    surface->textureSize = textureSize;
+    surface->textureSize = (uint32_t)textureSize;
     surface->pixels = pixels;
     surface->dirty = false;
     surface->hasContents = false;
@@ -1596,7 +1635,7 @@ static void GX_readSurfaceRGBA(const WiiSurface* surface, uint32_t x, uint32_t y
         if (outA != NULL) *outA = 0u;
         return;
     }
-    if (surface->texFormat == GX_TF_RGBA8) {
+    if (surface->texFormat == PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) {
         uint32_t arOffset = GX_rgba8Offset(surface, x, y, 0u);
         uint32_t gbOffset = GX_rgba8Offset(surface, x, y, 32u);
         if (outA != NULL) *outA = surface->pixels[arOffset + 0u];
@@ -1707,7 +1746,7 @@ static void GX_setProjectionScissor(WiiRenderer* renderer, float left, float top
     state->gxScissorW = scissorW;
     state->gxScissorH = scissorH;
 
-    Mtx identity;
+    /*Mtx identity;
     guMtxIdentity(identity);
     GX_LoadPosMtxImm(identity, GX_PNMTX0);
     GX_SetCurrentMtx(GX_PNMTX0);
@@ -1716,7 +1755,7 @@ static void GX_setProjectionScissor(WiiRenderer* renderer, float left, float top
     guOrtho(projection, top, bottom, left, right, 0.0f, 1.0f);
     GX_LoadProjectionMtx(projection, GX_ORTHOGRAPHIC);
     GX_SetViewport(viewportX, viewportY, viewportW + 0.05f, viewportH + 0.05f, 0.0f, 1.0f);
-    GX_SetScissor(scissorX, scissorY, scissorW, scissorH);
+    GX_SetScissor(scissorX, scissorY, scissorW, scissorH);*/
 }
 
 static void GX_setGXProjection(WiiRenderer* renderer, float left, float top, float right,
@@ -2283,7 +2322,7 @@ static bool GX_targetIsSurface(WiiRenderer* renderer) {
 static void GX_setEfbFormatForTarget(WiiRenderer* renderer, const WiiSurface* surface) {
     (void)renderer;
     (void)surface;
-    GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
+    //GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
 }
 
 static void GX_finishSurfaceTarget(WiiRenderer* renderer) {
@@ -3161,7 +3200,7 @@ static void GX_flush(Renderer* renderer) {
 
 static int32_t GX_createSurface(Renderer* base, int32_t width, int32_t height) {
     assert(base != NULL);
-    return GX_createSurfaceStorage((WiiRenderer*)base, width, height, GX_TF_RGBA8);
+    return GX_createSurfaceStorage((WiiRenderer*)base, width, height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
 }
 
 static bool GX_surfaceExists(Renderer* base, int32_t surfaceID) {
@@ -3222,7 +3261,7 @@ static int32_t GX_ensureAppSurface(Renderer* base, int32_t width, int32_t height
             return renderer->applicationSurfaceId;
         renderer->applicationSurfaceId = APPLICATION_SURFACE_ID;
     }
-    int32_t surfaceID = GX_createSurfaceStorage(renderer, width, height, GX_TF_RGBA8);
+    int32_t surfaceID = GX_createSurfaceStorage(renderer, width, height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
     renderer->applicationSurfaceId = surfaceID >= 0 ? surfaceID : APPLICATION_SURFACE_ID;
     return renderer->applicationSurfaceId;
 }
@@ -3306,7 +3345,7 @@ static void GX_surfaceResize(
     if (!GX_surfaceIdIsLive(renderer, resolved) || width <= 0 || height <= 0) return;
     if (renderer->targetSurfaceId == resolved) GX_bindHostTarget(renderer);
     WiiSurface* surface = &renderer->surfaces[resolved];
-    GX_allocSurfacePixels(renderer, surface, width, height, GX_TF_RGBA8);
+    GX_allocSurfacePixels(renderer, surface, width, height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
 }
 
 static void GX_surfaceFree(Renderer* base, int32_t surfaceID) {
@@ -3449,7 +3488,7 @@ static int32_t GX_createSpriteFromSurface(Renderer* base, int32_t surfaceID, int
     int32_t destY = copySrcY - srcRectY;
 
     int32_t snapshotSurfaceId =
-        GX_createSurfaceStorage(renderer, snapshotW, snapshotH, GX_TF_RGBA8);
+        GX_createSurfaceStorage(renderer, snapshotW, snapshotH, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
     if (snapshotSurfaceId < 0) return -1;
     source = &renderer->surfaces[resolved];
     WiiSurface* snapshot = &renderer->surfaces[snapshotSurfaceId];
@@ -4179,10 +4218,10 @@ void GX_present(
     if (efbHeight == 0u) efbHeight = WII_FRAMEBUFFER_HEIGHT;
     if (xfbHeight == 0u) xfbHeight = efbHeight;
     GX_setEfbFormatForTarget(renderer, NULL);
-    GX_SetDispCopySrc(0, 0, fbWidth, efbHeight);
+    /*GX_SetDispCopySrc(0, 0, fbWidth, efbHeight);
     GX_SetDispCopyDst(fbWidth, xfbHeight);
     GX_SetColorUpdate(GX_TRUE);
     GX_SetAlphaUpdate(GX_TRUE);
     GX_CopyDisp(xfb, GX_TRUE);
-    GX_DrawDone();
+    GX_DrawDone();*/
 }
