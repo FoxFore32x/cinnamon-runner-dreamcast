@@ -52,9 +52,9 @@
 #ifdef ENABLE_NOOP_RENDERER
 #include "noop_renderer.h"
 #endif
-#if defined ENABLE_DC_RENDERER
+/*#if defined ENABLE_DC_RENDERER
 #include "dreamcast_renderer.h"
-#endif
+#endif*/
 #include "overlay_file_system.h"
 #if defined(USE_OPENAL)
 #include "al_audio_system.h"
@@ -550,11 +550,11 @@ int loop(CommandLineArgs args, const char *argv0) {
     bool fastForwardActive = false;
     bool fastForwardTabPrev = false;
     bool showDebugOverlay = args.debug;
-    #if defined(USE_DC_RENDERER)
+    /*#if defined(USE_DC_RENDERER)
     while (!WindowShouldClose()) {
-    #else
+    #else*/
     while (true) {
-    #endif
+    //#endif
         logInfo("Loading %s...\n", args.dataWinPath);
 
         DataWinParserOptions options = {0};
@@ -865,12 +865,12 @@ int loop(CommandLineArgs args, const char *argv0) {
             return 0;
         }
 #endif
-#ifndef ENABLE_DC_RENDERER
+/*#ifndef ENABLE_DC_RENDERER
         if (gfx == DC) {
             logError("The dreamcast renderer is not available in this build!\n");
             return 0;
         }
-#endif
+#endif*/
 
 #ifdef ENABLE_SCREENSHOTS
         if (gfx != MODERN_GL && hmlen(args.screenshotSurfacesFrames)) {
@@ -932,11 +932,11 @@ int loop(CommandLineArgs args, const char *argv0) {
             renderer = NoopRenderer_create();
         }
 #endif
-#ifdef ENABLE_DC_RENDERER
+/*#ifdef ENABLE_DC_RENDERER
         if (gfx == DC) {
             renderer = DCRenderer_create();
         }
-#endif
+#endif*/
 #ifdef ENABLE_LEGACY_GL
         if (gfx == LEGACY_GL) {
             renderer = GLLegacyRenderer_create();

@@ -8,7 +8,7 @@
 #include "../runner_keyboard.h"
 #include "../utils.h"
 #include "../vm.h"
-#include "../audio/wii/wii_audio_system.h"
+#include "../audio/miniaudio/ma_audio_system.h"
 #include "default_font_renderer.h"
 #include "wii_log.h"
 #include "wii_file_system.h"
@@ -49,8 +49,6 @@
 #define WII_DEFAULT_GAME_DIRECTORY "cinnamon"
 #define WII_SETTINGS_PATH "cinnamon_settings.json"
 #define WII_ATLAS_TEXTURE_CACHE_SIZE_MAX_MB 32
-
-#define gettime() __dreamcast_get_ticks().secs
 
 typedef enum {
     WII_EXIT_NONE = 0,
@@ -623,7 +621,7 @@ static void pollHomeMenuControls(WiiHomeMenuInput* input) {
     if (input == NULL) return;
     memset(input, 0, sizeof(*input));
 
-    WPAD_ScanPads();
+    //WPAD_ScanPads();
     PADStatus padStatus[4];
     memset(padStatus, 0, sizeof(padStatus));
     PAD_Read(padStatus);
@@ -730,7 +728,7 @@ typedef struct {
     VMContext* vm;
     Renderer* renderer;
     WiiFileSystem* fileSystem;
-    WiiAudioSystem* audio;
+    MaAudioSystem* audio;
     Runner* runner;
 } WiiGameSession;
 
@@ -1096,7 +1094,7 @@ static bool initVideo(WiiVideoState* video) {
     VIDEO_SetPostRetraceCallback(trackWiiRetrace);
     if (!prepareWiiVideoModes(video)) return false;
     video->mode = &video->normalMode;*/
-    updateWiiScale(video);
+    //updateWiiScale(video);
     /*GXRModeObj* rmode = video->mode;
     video->framebufferSize = VIDEO_GetFrameBufferSize(rmode);
 
@@ -1220,7 +1218,7 @@ static bool sessionLoad(WiiGameSession* session, const char* dataWinPath, char**
         settings != NULL ? settings->atlasTextureCacheBytes : 0u);
     if (overlay != NULL) WiiOverlay_drawStatusScreen(overlay, gameName, "Creating audio...", true);
 
-    session->audio = WiiAudio_create(dataWinPath);
+    session->audio = MaAudioSystem_create(session->dataWin);
     if (overlay != NULL) WiiOverlay_drawStatusScreen(overlay, gameName, "Creating runner...", true);
 
     session->runner = Runner_create(session->dataWin, session->vm, session->renderer,
@@ -1425,7 +1423,7 @@ static bool appRunHomeMenuFrame(WiiApplication* app) {
     Runner* runner = app->session.runner;
     Renderer* renderer = app->session.renderer;
     WiiRenderer* wiiRenderer = (WiiRenderer*)renderer;
-    applyWiiVideoMode(&app->video, false);
+    //applyWiiVideoMode(&app->video, false);
     if (renderer != NULL) {
         GX_setOutputSize(wiiRenderer, WII_FRAMEBUFFER_WIDTH, WII_FRAMEBUFFER_HEIGHT);
         if (app->video.horizontalScale < 1.0f) {
@@ -1481,7 +1479,7 @@ static bool appRunHomeMenuFrame(WiiApplication* app) {
         WiiOverlay_drawHomeMenu(app->overlayPtr, app->homeMenuSelection);
     }
     presentVideo(&app->video, wiiRenderer, NULL);
-    WiiAudio_pump((WiiAudioSystem*)runner->audioSystem);
+    //WiiAudio_pump((WiiAudioSystem*)runner->audioSystem);
     app->lastTicks = gettime();
     return true;
 }
@@ -1522,7 +1520,7 @@ static WiiFrameAction appBeginGameplayFrame(
 static void appUpdateGameplayFrame(WiiApplication* app, WiiGameplayFrame* frame) {
     Runner* runner = frame->runner;
 
-    applyWiiVideoMode(&app->video, useLowResGameplay(&app->session, &app->settings));
+    //applyWiiVideoMode(&app->video, useLowResGameplay(&app->session, &app->settings));
     frame->outputW = WII_FRAMEBUFFER_WIDTH;
     frame->outputH = WII_FRAMEBUFFER_HEIGHT;
     frame->windowW = app->video.lowResActive ? WII_LOW_RES_LOGICAL_WIDTH : frame->outputW;
@@ -1615,7 +1613,7 @@ static bool appFinishGameplayFrame(WiiApplication* app, WiiGameplayFrame* frame)
         char* launchParameters = runner->pendingLaunchParameters;
         runner->pendingWorkingDirectory = NULL;
         runner->pendingLaunchParameters = NULL;
-        applyWiiVideoMode(&app->video, false);
+        //applyWiiVideoMode(&app->video, false);
         bool changed = sessionChangeGame(&app->session, workingDirectory,
             launchParameters, &app->settings, app->overlayPtr);
         free(workingDirectory);
@@ -1638,7 +1636,7 @@ static bool appFinishGameplayFrame(WiiApplication* app, WiiGameplayFrame* frame)
 
     }
 
-    WiiAudio_pump((WiiAudioSystem*)runner->audioSystem);
+    //WiiAudio_pump((WiiAudioSystem*)runner->audioSystem);
 
     return true;
 }

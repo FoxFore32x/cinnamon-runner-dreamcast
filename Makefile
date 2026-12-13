@@ -7,13 +7,13 @@ BUILD       := build_dc
 SOURCES     := src src/debug_font src/image src/video src/dc \
                vendor/box2d/src vendor/bzip2 vendor/miniz \
                vendor/md5 vendor/sha1 vendor/base64 src/physics \
-               src/default_font src/audio/miniaudio
+               src/default_font src/audio/miniaudio src/lz11
 
 INCLUDES    := src src/image src/debug_font src/video src/dc \
                vendor/stb/ds vendor/stb/image vendor/stb/vorbis \
                vendor/md5 vendor/sha1 vendor/base64 vendor/bzip2 \
                vendor/miniz vendor/box2d/include src/default_font \
-               src/audio/miniaudio
+               src/audio/miniaudio src/lz11
 
 DATA        :=
 KOS_ROMDISK_DIR := romdisk

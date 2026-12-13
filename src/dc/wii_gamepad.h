@@ -111,5 +111,6 @@ void WiiPad_poll(RunnerGamepadState* gamepads, bool* keyboardDesired, bool* outH
     const WiiGamepadConfig* config);
 
 void WiiPadCfg_init(WiiGamepadConfig* config);
+void PAD_Read(PADStatus* status);
 
 #endif

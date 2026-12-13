@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include "string_compat.h"
 #include "stb_ds.h"
+#include "log.h"
 
 // ===[ Helpers ]===
 

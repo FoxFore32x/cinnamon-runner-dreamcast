@@ -16,6 +16,10 @@ static bool gLogEnabled;
 static char gLogPath[DC_LOG_PATH_SIZE] = "runner_log.txt";
 static char gLogBuffer[DC_LOG_BUFFER_SIZE];
 
+double ticks_to_microsecs(uint64_t ticks) {
+    return (double)ticks * 0.08;
+}
+
 static double logTicksToMs(uint64_t ticks) {
     return (double)ticks_to_microsecs(ticks) / 1000.0;
     //return (double)__dreamcast_get_ticks().ticks * 1000;
@@ -71,7 +75,7 @@ void logEvent(const char* tag, const char* format, ...) {
     if (gLogFile != NULL) {
         fprintf(gLogFile, "[%10.2f ms] #%06lu %-10s %s\n", elapsedMs, (unsigned long)eventCount,
             tag != NULL ? tag : "event", message);
-        if (fflush(gLogFile) == 0) fsync(fileno(gLogFile));
+        fflush(gLogFile);
     }
 }
 
