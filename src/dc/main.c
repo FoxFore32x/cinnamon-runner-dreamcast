@@ -475,7 +475,7 @@ static WiiRunnerSettings settingsLoad(const char* settingsPath) {
         .debugStatsEnabled = false,
         .debugLogEnabled = false,
         .gamepadApiEnabled = true,
-        .cacheAtlas = true,
+        .cacheAtlas = false,
         .atlasTextureCacheBytes = 0u,
         .gameDirectory = WII_DEFAULT_GAME_DIRECTORY,
         .osType = OS_WINDOWS,
@@ -502,7 +502,7 @@ static WiiRunnerSettings settingsLoad(const char* settingsPath) {
     settings.debugStatsEnabled = settingsJsonBool(runner, "debugStats", false);
     settings.debugLogEnabled = settingsJsonBool(runner, "debugLog", false);
     settings.gamepadApiEnabled = settingsJsonBool(runner, "gamepadApi", true);
-    settings.cacheAtlas = settingsJsonBool(runner, "cacheAtlas", true);
+    settings.cacheAtlas = settingsJsonBool(runner, "cacheAtlas", false);
 
     int32_t cacheMb = settingsJsonInt(runner, "atlasTextureCacheMb", 0);
     if (cacheMb < 0) cacheMb = 0;
@@ -1475,7 +1475,7 @@ static bool appRunHomeMenuFrame(WiiApplication* app) {
     } else {
         WiiOverlay_drawHomeMenu(app->overlayPtr, app->homeMenuSelection);
     }
-    presentVideo(&app->video, wiiRenderer, NULL);
+    //presentVideo(&app->video, wiiRenderer, NULL);
     //WiiAudio_pump((WiiAudioSystem*)runner->audioSystem);
     app->lastTicks = gettime();
     return true;

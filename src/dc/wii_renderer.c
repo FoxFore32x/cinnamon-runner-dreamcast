@@ -41,7 +41,7 @@
 #define WII_NATIVE_TEXTURE_COMPRESSION_LZ11 1u
 #define WII_CI4_TLUT_BYTES 32u
 #define WII_CI8_TLUT_BYTES 512u
-#define WII_ATLAS_PAGE_CACHE_BUDGET_BYTES (20u * 1024u * 1024u)
+#define WII_ATLAS_PAGE_CACHE_BUDGET_BYTES (4u * 1024u * 1024u)
 #define WII_RENDER_BATCH_MAX_QUADS 256u
 #define WII_GENERIC_ALLOC_ALIGNMENT 32u
 
@@ -86,6 +86,7 @@ typedef struct {
     uint64_t lastUse;
     uint32_t lastLoadAttemptFrame;
     Texture2D texObj;
+    uint32_t vramBytes;
     //GXTlutObj tlutObj;
     bool gxReady;
     bool loadFailed;
@@ -324,6 +325,7 @@ static void GX_setBatchVertex(WiiRenderer* renderer, WiiRenderBatchVertex* verte
 static void GX_enqueueSolidQuad(WiiRenderer* renderer, bool replace, float x1, float y1,
     float x2, float y2, float x3, float y3, float x4, float y4, uint32_t c1, uint32_t c2,
     uint32_t c3, uint32_t c4, uint8_t alpha);
+static void GX_unloadAtlasPage(WiiRenderer* renderer, uint32_t pageIndex);
 
 static RuntimeView* GX_currentRuntimeView(WiiRenderer* renderer) {
     if (renderer->base.runner == NULL) return NULL;
@@ -513,6 +515,10 @@ uint32_t power_of_two(int dim) {
 	return (uint32_t)dim;
 }
 
+static uint32_t GX_pageVramBytes(uint32_t w, uint32_t h) {
+    return power_of_two((int)w) * power_of_two((int)h) * 2u;
+}
+
 static bool uploadPow2(Texture2D* out, const uint8_t* rgba, int w, int h) {
     int pw = (int)power_of_two(w), ph = (int)power_of_two(h);
     uint8_t* tmp = calloc((size_t)pw * ph, 4);
@@ -523,29 +529,17 @@ static bool uploadPow2(Texture2D* out, const uint8_t* rgba, int w, int h) {
                   .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
     *out = LoadTextureFromImage(img);
     free(tmp);
+    SetTextureFilter(*out, TEXTURE_FILTER_POINT);
+    SetTextureWrap(*out, TEXTURE_WRAP_CLAMP);
     return out->id != 0;
 }
 
-static bool Raylib_uploadTexture(WiiTexturePage* page) {
-    if (page->format != WII_NATIVE_TEXFMT_CI8) return false;
-
-    uint32_t w = page->paddedWidth, h = page->paddedHeight;
-    uint32_t* rgba = malloc((size_t)w * h * 4u);
-    if (rgba == NULL) return false;
-
-    const uint8_t* idx = page->ci8Data + WII_CI8_TLUT_BYTES;
-    uint32_t tilesPerRow = w / 8u;
-    for (uint32_t y = 0; y < h; y++) {
-        for (uint32_t x = 0; x < w; x++) {
-            uint32_t tile = (y / 4u) * tilesPerRow + (x / 8u);
-            uint32_t off  = tile * 32u + (y % 4u) * 8u + (x % 8u);
-            rgba[y * w + x] = page->palette[idx[off]];
-        }
-    }
-
-    bool ok = uploadPow2(&page->texObj, (const uint8_t*)rgba, (int)w, (int)h);
-    free(rgba);
-    return ok;
+static uint32_t GX_rgb565ToRgba(uint16_t c) {
+    uint32_t r = (c >> 11) & 31u, g = (c >> 5) & 63u, b = c & 31u;
+    r = (r << 3) | (r >> 2);
+    g = (g << 2) | (g >> 4);
+    b = (b << 3) | (b >> 2);
+    return r | (g << 8) | (b << 16) | 0xFF000000u;
 }
 
 static uint32_t GX_rgb5a3ToRgba(uint16_t v) {
@@ -565,6 +559,102 @@ static uint32_t GX_rgb5a3ToRgba(uint16_t v) {
         b = (uint8_t)((v & 15u) * 255u / 15u);
     }
     return (uint32_t)r | ((uint32_t)g << 8u) | ((uint32_t)b << 16u) | ((uint32_t)a << 24u);
+}
+
+static uint32_t GX_blendRgba(uint32_t a, uint32_t b, uint32_t wa, uint32_t wb, uint32_t div) {
+    uint32_t out = 0xFF000000u;
+    for (uint32_t s = 0u; s < 24u; s += 8u) {
+        uint32_t ca = (a >> s) & 255u, cb = (b >> s) & 255u;
+        out |= (((ca * wa + cb * wb) / div) & 255u) << s;
+    }
+    return out;
+}
+
+static bool Raylib_uploadTexture(WiiTexturePage* page) {
+    uint32_t w = page->paddedWidth, h = page->paddedHeight;
+    uint32_t pw = power_of_two((int)w), ph = power_of_two((int)h);
+    uint32_t* px = calloc((size_t)pw * ph, sizeof(uint32_t));   // zeroed = transparent padding
+    if (px == NULL) return false;
+    const uint8_t* d = page->ci8Data;
+
+    if (page->format == WII_NATIVE_TEXFMT_CI8) {
+        const uint8_t* idx = d + WII_CI8_TLUT_BYTES;
+        uint32_t tilesPerRow = w / 8u;
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t off = ((y / 4u) * tilesPerRow + (x / 8u)) * 32u + (y % 4u) * 8u + (x % 8u);
+                px[y * pw + x] = page->palette[idx[off]];
+            }
+    } else if (page->format == WII_NATIVE_TEXFMT_CI4) {
+        const uint8_t* idx = d + WII_CI4_TLUT_BYTES;
+        uint32_t tilesPerRow = w / 8u;
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t off = ((y / 8u) * tilesPerRow + (x / 8u)) * 32u + (y % 8u) * 4u + (x % 8u) / 2u;
+                uint8_t v = idx[off];
+                px[y * pw + x] = page->palette[(x & 1u) ? (v & 15u) : (v >> 4u)];
+            }
+    } else if (page->format == WII_NATIVE_TEXFMT_RGB5A3) {
+        uint32_t tilesPerRow = w / 4u;
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t off = ((y / 4u) * tilesPerRow + (x / 4u)) * 32u + ((y % 4u) * 4u + (x % 4u)) * 2u;
+                px[y * pw + x] = GX_rgb5a3ToRgba((uint16_t)((d[off] << 8) | d[off + 1u]));
+            }
+    } else if (page->format == WII_NATIVE_TEXFMT_CMPR) {
+        uint32_t blocksX = w / 8u, blocksY = h / 8u;
+        for (uint32_t by = 0; by < blocksY; by++)
+            for (uint32_t bx = 0; bx < blocksX; bx++) {
+                const uint8_t* block = d + (by * blocksX + bx) * 32u;
+                for (uint32_t sub = 0; sub < 4u; sub++) {
+                    const uint8_t* s = block + sub * 8u;
+                    uint16_t c0 = (uint16_t)((s[0] << 8) | s[1]);
+                    uint16_t c1 = (uint16_t)((s[2] << 8) | s[3]);
+                    uint32_t pal[4];
+                    pal[0] = GX_rgb565ToRgba(c0);
+                    pal[1] = GX_rgb565ToRgba(c1);
+                    if (c0 > c1) {
+                        pal[2] = GX_blendRgba(pal[0], pal[1], 2u, 1u, 3u);
+                        pal[3] = GX_blendRgba(pal[0], pal[1], 1u, 2u, 3u);
+                    } else {
+                        pal[2] = GX_blendRgba(pal[0], pal[1], 1u, 1u, 2u);
+                        pal[3] = 0u;
+                    }
+                    uint32_t ox = bx * 8u + (sub & 1u) * 4u, oy = by * 8u + (sub >> 1u) * 4u;
+                    for (uint32_t row = 0; row < 4u; row++) {
+                        uint8_t bits = s[4u + row];
+                        for (uint32_t col = 0; col < 4u; col++)
+                            px[(oy + row) * pw + ox + col] = pal[(bits >> (6u - col * 2u)) & 3u];
+                    }
+                }
+            }
+    } else {
+        free(px);
+        return false;
+    }
+
+    Image img = { .data = px, .width = (int)pw, .height = (int)ph, .mipmaps = 1,
+                  .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    page->texObj = LoadTextureFromImage(img);
+    free(px);
+    if (page->texObj.id == 0) return false;
+    SetTextureFilter(page->texObj, TEXTURE_FILTER_POINT);
+    SetTextureWrap(page->texObj, TEXTURE_WRAP_CLAMP);
+    return true;
+}
+
+static bool GX_finishPageUpload(WiiTexturePage* page) {
+    if (!Raylib_uploadTexture(page)) {
+        page->ci8Data = NULL;        // GX_decodePage frees this buffer on failure
+        page->ci8DataSize = 0u;
+        return false;
+    }
+    GX_freeMem1TextureData(page->ci8Data);   // the texture lives in VRAM now
+    page->ci8Data = NULL;
+    page->ci8DataSize = 0u;
+    page->vramBytes = GX_pageVramBytes(page->paddedWidth, page->paddedHeight);
+    page->gxReady = true;
+    return true;
 }
 
 static bool GX_storeCi8Texture(
@@ -592,9 +682,7 @@ static bool GX_storeCi8Texture(
     GX_InitTexObjCI(&page->texObj, data + WII_CI8_TLUT_BYTES, (uint16_t)paddedWidth,
         (uint16_t)paddedHeight, GX_TF_CI8, GX_CLAMP, GX_CLAMP, GX_FALSE, GX_TLUT0);
     GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);*/
-    Raylib_uploadTexture(page);
-    page->gxReady = true;
-    return true;
+    return GX_finishPageUpload(page);
 }
 
 static bool GX_storeCi4Texture(
@@ -623,9 +711,7 @@ static bool GX_storeCi4Texture(
     GX_InitTexObjCI(&page->texObj, data + WII_CI4_TLUT_BYTES, (uint16_t)paddedWidth,
         (uint16_t)paddedHeight, GX_TF_CI4, GX_CLAMP, GX_CLAMP, GX_FALSE, GX_TLUT0);
     GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);*/
-    Raylib_uploadTexture(page);
-    page->gxReady = true;
-    return true;
+    return GX_finishPageUpload(page);
 }
 
 static bool GX_storeCmprTexture(
@@ -646,9 +732,7 @@ static bool GX_storeCmprTexture(
     GX_InitTexObj(&page->texObj, data, (uint16_t)paddedWidth, (uint16_t)paddedHeight, GX_TF_CMPR,
         GX_CLAMP, GX_CLAMP, GX_FALSE);
     GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);*/
-    Raylib_uploadTexture(page);
-    page->gxReady = true;
-    return true;
+    return GX_finishPageUpload(page);
 }
 
 static bool GX_storeRgb5a3Texture(
@@ -669,9 +753,7 @@ static bool GX_storeRgb5a3Texture(
     GX_InitTexObj(&page->texObj, data, (uint16_t)paddedWidth, (uint16_t)paddedHeight, GX_TF_RGB5A3,
         GX_CLAMP, GX_CLAMP, GX_FALSE);
     GX_InitTexObjFilterMode(&page->texObj, GX_NEAR, GX_NEAR);*/
-    Raylib_uploadTexture(page);
-    page->gxReady = true;
-    return true;
+    return GX_finishPageUpload(page);
 }
 
 static uint32_t GX_nativeTextureDataSize(
@@ -1099,6 +1181,8 @@ static void GX_clearAtlas(WiiRenderer* renderer) {
     renderer->embeddedTpagBindingSize = 0u;
     renderer->embeddedRoomManifestOffset = 0u;
     renderer->embeddedRoomManifestSize = 0u;
+    for (uint32_t i = 0u; i < renderer->pageCount; ++i)
+    if (renderer->pages != NULL) GX_unloadAtlasPage(renderer, i);
 }
 
 static bool GX_loadAtlas(WiiRenderer* renderer) {
@@ -1364,22 +1448,20 @@ static void GX_prewarmTpagSprites(WiiRenderer* renderer, int32_t tpagIndex) {
 static void GX_unloadAtlasPage(WiiRenderer* renderer, uint32_t pageIndex) {
     if (pageIndex >= renderer->pageCount) return;
     WiiTexturePage* page = &renderer->pages[pageIndex];
-    if (page->ci8Data == NULL) return;
-    uint32_t size = page->ci8DataSize;
+    if (!page->gxReady && page->ci8Data == NULL && page->texObj.id == 0) return;
     GX_freeMem1TextureData(page->ci8Data);
     page->ci8Data = NULL;
     page->ci8DataSize = 0u;
-    page->gxReady = false;
-    if (renderer->residentAtlasBytes >= size) {
-        renderer->residentAtlasBytes -= size;
-    } else {
-        renderer->residentAtlasBytes = 0u;
-    }
-
-    if (page->texObj.id != 0) {
+    if (page->texObj.id != 0) { 
+        rlDrawRenderBatchActive();
         UnloadTexture(page->texObj);
         page->texObj = (Texture2D){0};
     }
+    uint32_t size = page->vramBytes;
+    renderer->residentAtlasBytes =
+        renderer->residentAtlasBytes >= size ? renderer->residentAtlasBytes - size : 0u;
+    page->vramBytes = 0u;
+    page->gxReady = false;
 }
 
 static bool GX_evictOldestAtlasPage(WiiRenderer* renderer, uint32_t protectedPage) {
@@ -1387,7 +1469,7 @@ static bool GX_evictOldestAtlasPage(WiiRenderer* renderer, uint32_t protectedPag
     uint64_t oldest = UINT64_MAX;
     for (uint32_t i = 0u; i < renderer->pageCount; ++i) {
         WiiTexturePage* page = &renderer->pages[i];
-        if (i == protectedPage || page->ci8Data == NULL) continue;
+        if (i == protectedPage || !page->gxReady) continue;
         if (bestIndex == UINT32_MAX || page->lastUse < oldest) {
             bestIndex = i;
             oldest = page->lastUse;
@@ -1397,6 +1479,7 @@ static bool GX_evictOldestAtlasPage(WiiRenderer* renderer, uint32_t protectedPag
     GX_flushBatch(renderer);
     /*GX_DrawDone();
     GX_InvalidateTexAll();*/
+    rlDrawRenderBatchActive();
     GX_unloadAtlasPage(renderer, bestIndex);
     return true;
 }
@@ -1418,7 +1501,7 @@ static bool GX_loadAtlasPage(WiiRenderer* renderer, uint32_t pageIndex) {
         return false;
     WiiTexturePage* page = &renderer->pages[pageIndex];
     page->lastUse = ++renderer->usageCounter;
-    if (page->ci8Data != NULL) return true;
+    if (page->gxReady) return true;
     if (page->loadFailed && page->lastLoadAttemptFrame == renderer->frameCounter) return false;
     bool reportFailure = !page->loadFailed;
     page->lastLoadAttemptFrame = renderer->frameCounter;
@@ -1429,7 +1512,8 @@ static bool GX_loadAtlasPage(WiiRenderer* renderer, uint32_t pageIndex) {
 
     uint32_t decodedSize =
         GX_nativeTextureDataSize(page->format, page->width, page->height);
-    GX_evictAtlasPages(renderer, decodedSize, pageIndex);
+    //GX_evictAtlasPages(renderer, decodedSize, pageIndex);
+    GX_evictAtlasPages(renderer, GX_pageVramBytes(page->width, page->height), pageIndex);
     const uint8_t* packedBytes = NULL;
     uint8_t* blob = NULL;
     bool ok = GX_atlasRangeInRam(renderer, page->dataOffset, page->dataSize, &packedBytes);
@@ -1453,7 +1537,7 @@ static bool GX_loadAtlasPage(WiiRenderer* renderer, uint32_t pageIndex) {
                 pageIndex, page->dataSize, decodedSize, renderer->residentAtlasBytes);
     } else {
         page->loadFailed = false;
-        renderer->residentAtlasBytes += page->ci8DataSize;
+        renderer->residentAtlasBytes += page->vramBytes;
         GX_evictAtlasPages(renderer, 0u, pageIndex);
     }
     return ok;
@@ -1573,6 +1657,7 @@ static uint16_t GX_alignSurfaceDim(int32_t value) {
 
 static void GX_initSurfaceTexture(WiiSurface* surface) {
     if (surface->textureReady) {
+        rlDrawRenderBatchActive();
         UnloadTexture(surface->texObj);
         surface->textureReady = false;
     }
@@ -1603,6 +1688,7 @@ static bool GX_allocSurfacePixels(
     memset(pixels, 0, textureSize);
     //DCFlushRange(pixels, textureSize);
     if (surface->textureReady) {
+        rlDrawRenderBatchActive();
         UnloadTexture(surface->texObj);
         surface->textureReady = false;
     }
@@ -2054,10 +2140,10 @@ static void GX_drawCi8Quad(WiiRenderer* renderer, WiiTexturePage* page,
     float x3, float y3, float x4, float y4, bool flipX, bool flipY, uint32_t color, float alpha) {
     if (page == NULL || !page->gxReady || srcW <= 0 || srcH <= 0 || alpha <= 0.0f) return;
 
-    float u0 = (float)srcX / (float)page->paddedWidth;
-    float v0 = (float)srcY / (float)page->paddedHeight;
-    float u1 = (float)(srcX + srcW) / (float)page->paddedWidth;
-    float v1 = (float)(srcY + srcH) / (float)page->paddedHeight;
+    float u0 = (float)srcX / (float)page->texObj.width;
+    float v0 = (float)srcY / (float)page->texObj.height;
+    float u1 = (float)(srcX + srcW) / (float)page->texObj.width;
+    float v1 = (float)(srcY + srcH) / (float)page->texObj.height;
     if (flipX) {
         float tmp = u0;
         u0 = u1;
@@ -2402,9 +2488,9 @@ static void GX_finishSurfaceTarget(WiiRenderer* renderer) {
     GX_PixModeSync();
     GX_DrawDone();
     DCInvalidateRange(surface->pixels, surface->textureSize);*/
-    EndTextureMode();
+    /*EndTextureMode();
     GX_initSurfaceTexture(surface);
-    surface->dirty = false;
+    surface->dirty = false;*/
     surface->hasContents = true;
 }
 
@@ -2704,6 +2790,7 @@ static void GX_clearScreen(Renderer* base, uint32_t color, float alpha) {
 static void GX_beginFrame(
     Renderer* base, int32_t gameW, int32_t gameH, int32_t windowW, int32_t windowH) {
     assert(base != NULL);
+    rlDisableBackfaceCulling();
     WiiRenderer* renderer = (WiiRenderer*)base;
     renderer->frameCounter++;
     renderer->frameGameW = gameW > 0 ? gameW : WII_FRAMEBUFFER_WIDTH;
@@ -3310,7 +3397,7 @@ static bool GX_setRenderTarget(
 static int32_t GX_ensureAppSurface(Renderer* base, int32_t width, int32_t height) {
     assert(base != NULL);
     WiiRenderer* renderer = (WiiRenderer*)base;
-    if (base->runner == NULL || !base->runner->usingAppSurface || width <= 0 || height <= 0) {
+    /*if (base->runner == NULL || !base->runner->usingAppSurface || width <= 0 || height <= 0) {
         if (GX_surfaceIdIsLive(renderer, renderer->applicationSurfaceId)) {
             if (renderer->targetSurfaceId == renderer->applicationSurfaceId)
                 GX_bindHostTarget(renderer);
@@ -3331,7 +3418,10 @@ static int32_t GX_ensureAppSurface(Renderer* base, int32_t width, int32_t height
     }
     int32_t surfaceID = GX_createSurfaceStorage(renderer, width, height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
     renderer->applicationSurfaceId = surfaceID >= 0 ? surfaceID : APPLICATION_SURFACE_ID;
-    return renderer->applicationSurfaceId;
+    return renderer->applicationSurfaceId;*/
+    (void)width; (void)height;
+    ((WiiRenderer*)base)->applicationSurfaceId = APPLICATION_SURFACE_ID;
+    return APPLICATION_SURFACE_ID;
 }
 
 static float GX_getSurfaceWidth(Renderer* base, int32_t surfaceID) {
@@ -4276,6 +4366,7 @@ void GX_clearOutput(WiiRenderer* renderer) {
 void GX_present(
     WiiRenderer* renderer, void* xfb, uint32_t fbWidth, uint32_t efbHeight, uint32_t xfbHeight) {
     assert(renderer != NULL);
+    GX_flushBatch(renderer);
     if (xfb == NULL) return;
     GX_flushBatch(renderer);
     if (GX_targetIsSurface(renderer)) {
