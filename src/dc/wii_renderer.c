@@ -23,14 +23,11 @@
 #define WII_ATLAS_DIRECTORY_MAGIC 0x4441334Eu
 #define WII_ATLAS_DIRECTORY_VERSION 2u
 #define WII_ATLAS_BLOCK_TPAG_BINDINGS 0x47415054u
-#define WII_ATLAS_BLOCK_ROOM_MANIFEST 0x4D4F4F52u
 #define WII_TPAG_BINDINGS_VERSION 2u
 #define WII_TPAG_BINDINGS_ROW_SIZE 16u
 #define WII_TPAG_SOURCE_NONE 0u
 #define WII_TPAG_SOURCE_ATLAS 2u
 #define WII_TPAG_SOURCE_SURFACE 3u
-#define WII_ROOM_MANIFEST_MAGIC 0x4D52334Eu
-#define WII_ROOM_MANIFEST_VERSION 2u
 #define WII_NATIVE_TEXTURE_MAGIC 0x31545843u
 #define WII_NATIVE_TEXTURE_VERSION 1u
 #define WII_NATIVE_TEXFMT_CI4 7u
@@ -170,34 +167,6 @@ typedef struct {
 } WiiAtlasTileLookupEntry;
 
 typedef struct {
-    uint32_t roomIndex;
-    uint32_t pageStart;
-    uint32_t pageCount;
-} WiiRoomManifestEntry;
-
-typedef struct {
-    uint16_t pageIndex;
-    uint8_t flags;
-    uint8_t reserved;
-} WiiRoomManifestPageRef;
-
-typedef struct {
-    bool loaded;
-    char* path;
-    WiiRoomManifestEntry* entries;
-    uint32_t entryCount;
-    WiiRoomManifestPageRef* pageRefs;
-    uint32_t pageRefCount;
-    int32_t* entryByRoomIndex;
-    uint32_t entryByRoomIndexCount;
-} WiiRoomManifest;
-
-typedef struct {
-    uint32_t pageIndex;
-    uint32_t dataOffset;
-} WiiAtlasPageLoadRef;
-
-typedef struct {
     bool used;
     int32_t width;
     int32_t height;
@@ -255,10 +224,6 @@ struct WiiRenderer {
     uint32_t itemCount;
     WiiTpagBinding* tpagBindings;
     uint32_t tpagBindingCount;
-    int32_t* tpagOwnerSprite;
-    uint32_t tpagOwnerSpriteCount;
-    bool* warmedSprites;
-    uint32_t warmedSpriteCount;
     uint32_t originalSpriteCount;
     uint32_t originalTpagCount;
     WiiAtlasFragment* fragments;
@@ -268,10 +233,6 @@ struct WiiRenderer {
     WiiAtlasTileLookupEntry* tileLookup;
     uint32_t embeddedTpagBindingOffset;
     uint32_t embeddedTpagBindingSize;
-    uint32_t embeddedRoomManifestOffset;
-    uint32_t embeddedRoomManifestSize;
-    WiiRoomManifest roomManifest;
-    bool* roomWantedPages;
     int32_t activeRoomIndex;
     WiiSurface* surfaces;
     uint32_t surfaceCount;
@@ -313,7 +274,6 @@ static void GX_drawSurfaceColor(Renderer* base, int32_t surfaceID, int32_t srcLe
 static void GX_surfaceResize(
     Renderer* base, int32_t surfaceID, int32_t width, int32_t height);
 static bool GX_loadAtlasPage(WiiRenderer* renderer, uint32_t pageIndex);
-static bool GX_loadRoomAtlasPage(WiiRenderer* renderer, uint32_t pageIndex);
 static void GX_applyProjection(
     Renderer* base, const Matrix4f* viewMatrix, const Matrix4f* projectionMatrix);
 static void GX_flushBatch(WiiRenderer* renderer);
@@ -504,7 +464,6 @@ static bool GX_atlasRangeInRam(
 }
 
 uint32_t power_of_two(int dim) {
-	// int is 32-bit.
 	dim--;
 	dim |= dim >> 1;
 	dim |= dim >> 2;
@@ -519,137 +478,320 @@ static uint32_t GX_pageVramBytes(uint32_t w, uint32_t h) {
     return power_of_two((int)w) * power_of_two((int)h) * 2u;
 }
 
-static bool uploadPow2(Texture2D* out, const uint8_t* rgba, int w, int h) {
-    int pw = (int)power_of_two(w), ph = (int)power_of_two(h);
-    uint8_t* tmp = calloc((size_t)pw * ph, 4);
-    if (!tmp) return false;
-    for (int y = 0; y < h; y++)
-        memcpy(tmp + (size_t)y * pw * 4, rgba + (size_t)y * w * 4, (size_t)w * 4);
-    Image img = { .data = tmp, .width = pw, .height = ph, .mipmaps = 1,
-                  .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
-    *out = LoadTextureFromImage(img);
-    free(tmp);
-    SetTextureFilter(*out, TEXTURE_FILTER_POINT);
-    SetTextureWrap(*out, TEXTURE_WRAP_CLAMP);
-    return out->id != 0;
+static inline uint16_t rgba8888ToR5G5B5A1(uint32_t rgba)
+{
+    uint32_t r = rgba & 0xFFu;
+    uint32_t g = (rgba >> 8u) & 0xFFu;
+    uint32_t b = (rgba >> 16u) & 0xFFu;
+    uint32_t a = (rgba >> 24u) & 0xFFu;
+
+    return (uint16_t)(
+        ((a >= 128u ? 1u : 0u) << 15u) |
+        ((r >> 3u) << 10u) |
+        ((g >> 3u) << 5u) |
+        (b >> 3u)
+    );
 }
 
-static uint32_t GX_rgb565ToRgba(uint16_t c) {
-    uint32_t r = (c >> 11) & 31u, g = (c >> 5) & 63u, b = c & 31u;
-    r = (r << 3) | (r >> 2);
-    g = (g << 2) | (g >> 4);
-    b = (b << 3) | (b >> 2);
-    return r | (g << 8) | (b << 16) | 0xFF000000u;
+static inline uint32_t GX_r5g5b5a1ToRgba(uint16_t c)
+{
+    uint32_t a = (c >> 15u) & 1u;
+    uint32_t r = (c >> 10u) & 31u;
+    uint32_t g = (c >> 5u) & 31u;
+    uint32_t b = c & 31u;
+
+    r = (r << 3u) | (r >> 2u);
+    g = (g << 3u) | (g >> 2u);
+    b = (b << 3u) | (b >> 2u);
+
+    return r | (g << 8u) | (b << 16u) |
+           (a * 255u << 24u);
 }
 
-static uint32_t GX_rgb5a3ToRgba(uint16_t v) {
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
-    uint8_t a;
-    if ((v & 0x8000u) != 0u) {
-        r = (uint8_t)(((v >> 10u) & 31u) * 255u / 31u);
-        g = (uint8_t)(((v >> 5u) & 31u) * 255u / 31u);
-        b = (uint8_t)((v & 31u) * 255u / 31u);
+static uint32_t GX_rgb565ToRgba(uint16_t c)
+{
+    uint32_t r = (c >> 11u) & 31u;
+    uint32_t g = (c >> 5u) & 63u;
+    uint32_t b = c & 31u;
+
+    r = (r << 3u) | (r >> 2u);
+    g = (g << 2u) | (g >> 4u);
+    b = (b << 3u) | (b >> 2u);
+
+    return r | (g << 8u) | (b << 16u) | 0xFF000000u;
+}
+
+static uint32_t GX_rgb5a3ToRgba(uint16_t v)
+{
+    uint32_t r, g, b, a;
+
+    if (v & 0x8000u) {
+        r = (v >> 10u) & 31u;
+        g = (v >> 5u) & 31u;
+        b = v & 31u;
+
+        r = (r * 255u + 15u) / 31u;
+        g = (g * 255u + 15u) / 31u;
+        b = (b * 255u + 15u) / 31u;
         a = 255u;
     } else {
-        a = (uint8_t)(((v >> 12u) & 7u) * 255u / 7u);
-        r = (uint8_t)(((v >> 8u) & 15u) * 255u / 15u);
-        g = (uint8_t)(((v >> 4u) & 15u) * 255u / 15u);
-        b = (uint8_t)((v & 15u) * 255u / 15u);
+        a = ((v >> 12u) & 7u) * 255u / 7u;
+        r = ((v >> 8u) & 15u) * 255u / 15u;
+        g = ((v >> 4u) & 15u) * 255u / 15u;
+        b = (v & 15u) * 255u / 15u;
+
+        r = (r * 255u + 7u) / 15u;
+        g = (g * 255u + 7u) / 15u;
+        b = (b * 255u + 7u) / 15u;
     }
-    return (uint32_t)r | ((uint32_t)g << 8u) | ((uint32_t)b << 16u) | ((uint32_t)a << 24u);
+
+    return r | (g << 8u) | (b << 16u) | (a << 24u);
 }
 
-static uint32_t GX_blendRgba(uint32_t a, uint32_t b, uint32_t wa, uint32_t wb, uint32_t div) {
-    uint32_t out = 0xFF000000u;
-    for (uint32_t s = 0u; s < 24u; s += 8u) {
-        uint32_t ca = (a >> s) & 255u, cb = (b >> s) & 255u;
-        out |= (((ca * wa + cb * wb) / div) & 255u) << s;
+static uint32_t GX_blendRgba(
+    uint32_t a, uint32_t b,
+    uint32_t wa, uint32_t wb, uint32_t div)
+{
+    uint32_t r = 0xFF000000u;
+
+    for (uint32_t s = 0; s < 24u; s += 8u) {
+        uint32_t ca = (a >> s) & 255u;
+        uint32_t cb = (b >> s) & 255u;
+
+        r |= (((ca * wa + cb * wb) / div) & 255u) << s;
     }
-    return out;
+
+    return r;
 }
 
-static bool Raylib_uploadTexture(WiiTexturePage* page) {
-    uint32_t w = page->paddedWidth, h = page->paddedHeight;
-    uint32_t pw = power_of_two((int)w), ph = power_of_two((int)h);
-    uint32_t* px = calloc((size_t)pw * ph, sizeof(uint32_t));   // zeroed = transparent padding
-    if (px == NULL) return false;
+static bool Raylib_uploadTexture(WiiTexturePage* page)
+{
+    if (!page || !page->ci8Data ||
+        page->paddedWidth == 0 || page->paddedHeight == 0)
+        return false;
+
+    uint32_t w = page->paddedWidth;
+    uint32_t h = page->paddedHeight;
+
+    uint32_t pw = power_of_two((int)w);
+    uint32_t ph = power_of_two((int)h);
+
+    if (pw < w || ph < h || pw == 0 || ph == 0)
+        return false;
+
+    uint32_t* px = calloc((size_t)pw * ph, sizeof(uint32_t));
+
+    if (!px)
+        return false;
+
     const uint8_t* d = page->ci8Data;
 
-    if (page->format == WII_NATIVE_TEXFMT_CI8) {
-        const uint8_t* idx = d + WII_CI8_TLUT_BYTES;
-        uint32_t tilesPerRow = w / 8u;
-        for (uint32_t y = 0; y < h; y++)
+    switch (page->format)
+    {
+        case WII_NATIVE_TEXFMT_CI8:
+        {
+            const uint8_t* idx = d + WII_CI8_TLUT_BYTES;
+            uint32_t tilesPerRow = w / 8u;
+
+            for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++) {
-                uint32_t off = ((y / 4u) * tilesPerRow + (x / 8u)) * 32u + (y % 4u) * 8u + (x % 8u);
-                px[y * pw + x] = page->palette[idx[off]];
+                uint32_t off =
+                    ((y / 4u) * tilesPerRow + (x / 8u)) * 32u +
+                    (y % 4u) * 8u + (x % 8u);
+
+                px[(size_t)y * pw + x] =
+                    GX_r5g5b5a1ToRgba(
+                        rgba8888ToR5G5B5A1(page->palette[idx[off]])
+                    );
             }
-    } else if (page->format == WII_NATIVE_TEXFMT_CI4) {
-        const uint8_t* idx = d + WII_CI4_TLUT_BYTES;
-        uint32_t tilesPerRow = w / 8u;
-        for (uint32_t y = 0; y < h; y++)
+        } break;
+
+        case WII_NATIVE_TEXFMT_CI4:
+        {
+            const uint8_t* idx = d + WII_CI4_TLUT_BYTES;
+            uint32_t tilesPerRow = w / 8u;
+
+            for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++) {
-                uint32_t off = ((y / 8u) * tilesPerRow + (x / 8u)) * 32u + (y % 8u) * 4u + (x % 8u) / 2u;
+                uint32_t off =
+                    ((y / 8u) * tilesPerRow + (x / 8u)) * 32u +
+                    (y % 8u) * 4u + (x % 8u) / 2u;
+
                 uint8_t v = idx[off];
-                px[y * pw + x] = page->palette[(x & 1u) ? (v & 15u) : (v >> 4u)];
+
+                uint32_t paletteIndex =
+                    (x & 1u) ? (v & 15u) : (v >> 4u);
+
+                px[(size_t)y * pw + x] =
+                    GX_r5g5b5a1ToRgba(
+                        rgba8888ToR5G5B5A1(page->palette[paletteIndex])
+                    );
             }
-    } else if (page->format == WII_NATIVE_TEXFMT_RGB5A3) {
-        uint32_t tilesPerRow = w / 4u;
-        for (uint32_t y = 0; y < h; y++)
+        } break;
+
+        case WII_NATIVE_TEXFMT_RGB5A3:
+        {
+            uint32_t tilesPerRow = w / 4u;
+
+            for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++) {
-                uint32_t off = ((y / 4u) * tilesPerRow + (x / 4u)) * 32u + ((y % 4u) * 4u + (x % 4u)) * 2u;
-                px[y * pw + x] = GX_rgb5a3ToRgba((uint16_t)((d[off] << 8) | d[off + 1u]));
+                uint32_t off =
+                    ((y / 4u) * tilesPerRow + (x / 4u)) * 32u +
+                    ((y % 4u) * 4u + (x % 4u)) * 2u;
+
+                uint16_t v =
+                    ((uint16_t)d[off] << 8u) | d[off + 1u];
+
+                px[(size_t)y * pw + x] =
+                    GX_r5g5b5a1ToRgba(
+                        rgba8888ToR5G5B5A1(GX_rgb5a3ToRgba(v))
+                    );
             }
-    } else if (page->format == WII_NATIVE_TEXFMT_CMPR) {
-        uint32_t blocksX = w / 8u, blocksY = h / 8u;
-        for (uint32_t by = 0; by < blocksY; by++)
-            for (uint32_t bx = 0; bx < blocksX; bx++) {
-                const uint8_t* block = d + (by * blocksX + bx) * 32u;
-                for (uint32_t sub = 0; sub < 4u; sub++) {
+        } break;
+
+        case WII_NATIVE_TEXFMT_CMPR:
+        {
+            uint32_t blocksX = (w + 7u) / 8u;
+            uint32_t blocksY = (h + 7u) / 8u;
+
+            for (uint32_t by = 0; by < blocksY; by++)
+            for (uint32_t bx = 0; bx < blocksX; bx++)
+            {
+                const uint8_t* block =
+                    d + ((size_t)by * blocksX + bx) * 32u;
+
+                for (uint32_t sub = 0; sub < 4u; sub++)
+                {
                     const uint8_t* s = block + sub * 8u;
-                    uint16_t c0 = (uint16_t)((s[0] << 8) | s[1]);
-                    uint16_t c1 = (uint16_t)((s[2] << 8) | s[3]);
+
+                    uint16_t c0 =
+                        ((uint16_t)s[0] << 8u) | s[1];
+
+                    uint16_t c1 =
+                        ((uint16_t)s[2] << 8u) | s[3];
+
                     uint32_t pal[4];
+
                     pal[0] = GX_rgb565ToRgba(c0);
                     pal[1] = GX_rgb565ToRgba(c1);
+
                     if (c0 > c1) {
-                        pal[2] = GX_blendRgba(pal[0], pal[1], 2u, 1u, 3u);
-                        pal[3] = GX_blendRgba(pal[0], pal[1], 1u, 2u, 3u);
+                        pal[2] = GX_blendRgba(
+                            pal[0], pal[1], 2u, 1u, 3u
+                        );
+
+                        pal[3] = GX_blendRgba(
+                            pal[0], pal[1], 1u, 2u, 3u
+                        );
                     } else {
-                        pal[2] = GX_blendRgba(pal[0], pal[1], 1u, 1u, 2u);
+                        pal[2] = GX_blendRgba(
+                            pal[0], pal[1], 1u, 1u, 2u
+                        );
+
                         pal[3] = 0u;
                     }
-                    uint32_t ox = bx * 8u + (sub & 1u) * 4u, oy = by * 8u + (sub >> 1u) * 4u;
-                    for (uint32_t row = 0; row < 4u; row++) {
+
+                    uint32_t ox = bx * 8u + (sub >> 1u) * 4u;
+                    uint32_t oy = by * 8u + (sub & 1u) * 4u;
+
+                    for (uint32_t row = 0; row < 4u; row++)
+                    {
                         uint8_t bits = s[4u + row];
+
                         for (uint32_t col = 0; col < 4u; col++)
-                            px[(oy + row) * pw + ox + col] = pal[(bits >> (6u - col * 2u)) & 3u];
+                        {
+                            uint32_t x = ox + col;
+                            uint32_t y = oy + row;
+
+                            if (x >= w || y >= h)
+                                continue;
+
+                            uint32_t index =
+                                (bits >> (6u - col * 2u)) & 3u;
+
+                            px[(size_t)y * pw + x] =
+                                GX_r5g5b5a1ToRgba(
+                                    rgba8888ToR5G5B5A1(pal[index])
+                                );
+                        }
                     }
                 }
             }
-    } else {
-        free(px);
-        return false;
-    }
+        } break;
 
-    Image img = { .data = px, .width = (int)pw, .height = (int)ph, .mipmaps = 1,
-                  .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+        default:
+            free(px);
+            return false;
+    }
+    Image img = {
+        .data = px,
+        .width = (int)pw,
+        .height = (int)ph,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+    };
+
     page->texObj = LoadTextureFromImage(img);
-    free(px);
-    if (page->texObj.id == 0) return false;
+
+    UnloadImage(img);
+
+    if (page->texObj.id == 0)
+        return false;
+
     SetTextureFilter(page->texObj, TEXTURE_FILTER_POINT);
     SetTextureWrap(page->texObj, TEXTURE_WRAP_CLAMP);
+
+    return true;
+}
+
+static bool uploadPow2(Texture2D* out, const uint8_t* rgba, int w, int h) {
+    int pw = (int)power_of_two(w);
+    int ph = (int)power_of_two(h);
+
+    uint16_t* tmp = calloc((size_t)pw * ph, sizeof(uint16_t));
+    if (!tmp)
+        return false;
+
+    const uint32_t* src = (const uint32_t*)rgba;
+
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            tmp[(size_t)y * pw + x] =
+                rgba8888ToR5G5B5A1(src[(size_t)y * w + x]);
+        }
+    }
+
+    Image img = {
+        .data = tmp,
+        .width = pw,
+        .height = ph,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R5G5B5A1
+    };
+
+    *out = LoadTextureFromImage(img);
+    UnloadImage(img);
+    //free(tmp);
+
+    if (out->id == 0)
+        return false;
+
+    SetTextureFilter(*out, TEXTURE_FILTER_POINT);
+    SetTextureWrap(*out, TEXTURE_WRAP_CLAMP);
+
     return true;
 }
 
 static bool GX_finishPageUpload(WiiTexturePage* page) {
     if (!Raylib_uploadTexture(page)) {
-        page->ci8Data = NULL;        // GX_decodePage frees this buffer on failure
+        // The decoded page buffer is owned by this page until upload succeeds.
+        // Do not discard the pointer on failure: that leaks the decoded atlas data.
+        GX_freeMem1TextureData(page->ci8Data);
+        page->ci8Data = NULL;
         page->ci8DataSize = 0u;
         return false;
     }
-    GX_freeMem1TextureData(page->ci8Data);   // the texture lives in VRAM now
+    GX_freeMem1TextureData(page->ci8Data);
     page->ci8Data = NULL;
     page->ci8DataSize = 0u;
     page->vramBytes = GX_pageVramBytes(page->paddedWidth, page->paddedHeight);
@@ -847,117 +989,6 @@ static char* GX_dirnameCopy(const char* path) {
     return copy;
 }
 
-static void GX_destroyRoomManifest(WiiRenderer* renderer) {
-    free(renderer->roomManifest.path);
-    free(renderer->roomManifest.entries);
-    free(renderer->roomManifest.pageRefs);
-    free(renderer->roomManifest.entryByRoomIndex);
-    memset(&renderer->roomManifest, 0, sizeof(renderer->roomManifest));
-}
-
-static void GX_buildRoomManifestIndex(WiiRenderer* renderer) {
-    if (!renderer->roomManifest.loaded || renderer->roomManifest.entries == NULL)
-        return;
-    free(renderer->roomManifest.entryByRoomIndex);
-    renderer->roomManifest.entryByRoomIndex = NULL;
-    renderer->roomManifest.entryByRoomIndexCount = 0u;
-
-    DataWin* dataWin = renderer->base.dataWin;
-    uint32_t roomCount = dataWin != NULL ? dataWin->room.count : 0u;
-    if (roomCount == 0u) {
-        for (uint32_t i = 0u; i < renderer->roomManifest.entryCount; ++i) {
-            uint32_t roomIndex = renderer->roomManifest.entries[i].roomIndex;
-            if (roomIndex >= roomCount) roomCount = roomIndex + 1u;
-        }
-    }
-    if (roomCount == 0u) return;
-
-    renderer->roomManifest.entryByRoomIndex = safeMalloc((size_t)roomCount * sizeof(int32_t));
-    renderer->roomManifest.entryByRoomIndexCount = roomCount;
-    for (uint32_t i = 0u; i < roomCount; ++i)
-        renderer->roomManifest.entryByRoomIndex[i] = -1;
-    for (uint32_t i = 0u; i < renderer->roomManifest.entryCount; ++i) {
-        uint32_t roomIndex = renderer->roomManifest.entries[i].roomIndex;
-        if (roomIndex < roomCount) renderer->roomManifest.entryByRoomIndex[roomIndex] = (int32_t)i;
-    }
-}
-
-static bool GX_loadRoomManifestFile(
-    WiiRenderer* renderer, FILE* file, const char* path) {
-    if (file == NULL) return false;
-    uint8_t header[32];
-    bool ok = fread(header, 1, 32u, file) == 32u;
-    uint32_t magic = ok ? GX_readLe32(header + 0u) : 0u;
-    uint32_t version = ok ? GX_readLe32(header + 4u) : 0u;
-    if (!ok || magic != WII_ROOM_MANIFEST_MAGIC || version != WII_ROOM_MANIFEST_VERSION) {
-        return false;
-    }
-
-    uint32_t entryCount = GX_readLe32(header + 8u);
-    uint32_t pageRefCount = GX_readLe32(header + 12u);
-
-    WiiRoomManifestEntry* entries =
-        safeCalloc(entryCount > 0u ? entryCount : 1u, sizeof(WiiRoomManifestEntry));
-    WiiRoomManifestPageRef* pageRefs =
-        safeCalloc(pageRefCount > 0u ? pageRefCount : 1u, sizeof(WiiRoomManifestPageRef));
-
-    uint32_t entryRowSize = 36u;
-    for (uint32_t i = 0u; i < entryCount; ++i) {
-        uint8_t row[36];
-        if (fread(row, 1, entryRowSize, file) != entryRowSize) {
-            ok = false;
-            break;
-        }
-        entries[i].roomIndex = GX_readLe32(row + 0u);
-        entries[i].pageStart = GX_readLe32(row + 4u);
-        entries[i].pageCount = GX_readLe32(row + 8u);
-    }
-
-    for (uint32_t i = 0u; ok && i < pageRefCount; ++i) {
-        uint8_t row[4];
-        if (fread(row, 1, sizeof(row), file) != sizeof(row)) {
-            ok = false;
-            break;
-        }
-        pageRefs[i].pageIndex = GX_readLe16(row + 0u);
-        pageRefs[i].flags = row[2];
-        pageRefs[i].reserved = row[3];
-    }
-
-    if (!ok) {
-        free(entries);
-        free(pageRefs);
-        return false;
-    }
-
-    GX_destroyRoomManifest(renderer);
-    renderer->roomManifest.path = safeStrdup(path);
-    renderer->roomManifest.entries = entries;
-    renderer->roomManifest.entryCount = entryCount;
-    renderer->roomManifest.pageRefs = pageRefs;
-    renderer->roomManifest.pageRefCount = pageRefCount;
-    renderer->roomManifest.loaded = true;
-    GX_buildRoomManifestIndex(renderer);
-    return true;
-}
-
-static bool GX_loadEmbeddedRoomManifest(WiiRenderer* renderer) {
-    if (renderer->atlasPath == NULL || renderer->embeddedRoomManifestOffset == 0u ||
-        renderer->embeddedRoomManifestSize < 28u) {
-        return true;
-    }
-    FILE* file = fopen(renderer->atlasPath, "rb");
-    if (file == NULL) return false;
-    bool ok = fseek(file, (long)renderer->embeddedRoomManifestOffset, SEEK_SET) == 0 &&
-        GX_loadRoomManifestFile(renderer, file, renderer->atlasPath);
-    fclose(file);
-    return ok;
-}
-
-static bool GX_loadRoomManifest(WiiRenderer* renderer) {
-    return GX_loadEmbeddedRoomManifest(renderer);
-}
-
 static void GX_loadAtlasDirectory(
     WiiRenderer* renderer, FILE* file, uint32_t pageDataEnd, uint32_t fileSize) {
     if (file == NULL || pageDataEnd >= fileSize || fileSize < 16u) return;
@@ -995,9 +1026,6 @@ static void GX_loadAtlasDirectory(
         if (type == WII_ATLAS_BLOCK_TPAG_BINDINGS && version == WII_TPAG_BINDINGS_VERSION) {
             renderer->embeddedTpagBindingOffset = offset;
             renderer->embeddedTpagBindingSize = size;
-        } else if (type == WII_ATLAS_BLOCK_ROOM_MANIFEST && version == WII_ROOM_MANIFEST_VERSION) {
-            renderer->embeddedRoomManifestOffset = offset;
-            renderer->embeddedRoomManifestSize = size;
         }
     }
 }
@@ -1052,8 +1080,6 @@ static void GX_allocateAtlasTables(WiiRenderer* renderer, const char* path) {
     renderer->tileEntries = safeCalloc(
         renderer->tileEntryCount > 0u ? renderer->tileEntryCount : 1u,
         sizeof(WiiAtlasTileEntry));
-    renderer->roomWantedPages = safeCalloc(
-        renderer->pageCount > 0u ? renderer->pageCount : 1u, sizeof(bool));
     renderer->atlasPath = safeStrdup(path);
 }
 
@@ -1152,23 +1178,35 @@ static void GX_cacheAtlas(WiiRenderer* renderer, FILE* file) {
 static void GX_clearAtlas(WiiRenderer* renderer) {
     if (renderer->atlasFile != NULL) fclose(renderer->atlasFile);
     renderer->atlasFile = NULL;
-    for (uint32_t i = 0u; i < renderer->pageCount; ++i) {
-        uint8_t* pageData = renderer->pages != NULL ? renderer->pages[i].ci8Data : NULL;
-        GX_freeMem1TextureData(pageData);
+
+    // Flush queued quads before destroying any atlas texture they may reference.
+    if (renderer->pages != NULL) {
+        rlDrawRenderBatchActive();
+        for (uint32_t i = 0u; i < renderer->pageCount; ++i) {
+            WiiTexturePage* page = &renderer->pages[i];
+            GX_freeMem1TextureData(page->ci8Data);
+            page->ci8Data = NULL;
+            page->ci8DataSize = 0u;
+            if (page->texObj.id != 0u) {
+                UnloadTexture(page->texObj);
+                page->texObj = (Texture2D){0};
+            }
+            page->gxReady = false;
+            page->vramBytes = 0u;
+        }
     }
+    renderer->residentAtlasBytes = 0u;
     free(renderer->pages);
     free(renderer->items);
     free(renderer->fragments);
     free(renderer->tileEntries);
     hmfree(renderer->tileLookup);
-    free(renderer->roomWantedPages);
     free(renderer->atlasPath);
     GX_freeMem2AtlasData(renderer->atlasData);
     renderer->pages = NULL;
     renderer->items = NULL;
     renderer->fragments = NULL;
     renderer->tileEntries = NULL;
-    renderer->roomWantedPages = NULL;
     renderer->atlasPath = NULL;
     renderer->atlasData = NULL;
     renderer->atlasDataSize = 0u;
@@ -1179,10 +1217,6 @@ static void GX_clearAtlas(WiiRenderer* renderer) {
     renderer->tileEntryCount = 0u;
     renderer->embeddedTpagBindingOffset = 0u;
     renderer->embeddedTpagBindingSize = 0u;
-    renderer->embeddedRoomManifestOffset = 0u;
-    renderer->embeddedRoomManifestSize = 0u;
-    for (uint32_t i = 0u; i < renderer->pageCount; ++i)
-    if (renderer->pages != NULL) GX_unloadAtlasPage(renderer, i);
 }
 
 static bool GX_loadAtlas(WiiRenderer* renderer) {
@@ -1308,18 +1342,16 @@ static bool GX_loadTpagBindings(WiiRenderer* renderer, const DataWin* dataWin) {
 static const WiiAtlasItem* GX_resolveAtlasItem(
     const WiiRenderer* renderer, int32_t tpagIndex, uint32_t* outItemIndex) {
     if (outItemIndex != NULL) *outItemIndex = UINT32_MAX;
-    if (tpagIndex < 0) return NULL;
-    if ((uint32_t)tpagIndex < renderer->tpagBindingCount && renderer->tpagBindings != NULL) {
-        const WiiTpagBinding* binding = &renderer->tpagBindings[tpagIndex];
-        if (binding->source != WII_TPAG_SOURCE_ATLAS ||
-            binding->atlasItemIndex >= renderer->itemCount)
-            return NULL;
-        if (outItemIndex != NULL) *outItemIndex = binding->atlasItemIndex;
-        return &renderer->items[binding->atlasItemIndex];
-    }
-    if ((uint32_t)tpagIndex >= renderer->itemCount) return NULL;
-    if (outItemIndex != NULL) *outItemIndex = (uint32_t)tpagIndex;
-    return &renderer->items[tpagIndex];
+    if (tpagIndex < 0 || renderer->tpagBindings == NULL ||
+        (uint32_t)tpagIndex >= renderer->tpagBindingCount)
+        return NULL;
+
+    const WiiTpagBinding* binding = &renderer->tpagBindings[tpagIndex];
+    if (binding->source != WII_TPAG_SOURCE_ATLAS ||
+        binding->atlasItemIndex >= renderer->itemCount)
+        return NULL;
+    if (outItemIndex != NULL) *outItemIndex = binding->atlasItemIndex;
+    return &renderer->items[binding->atlasItemIndex];
 }
 
 static bool GX_ensureTpagBindingCount(WiiRenderer* renderer, uint32_t count) {
@@ -1337,14 +1369,6 @@ static bool GX_ensureTpagBindingCount(WiiRenderer* renderer, uint32_t count) {
             };
         }
         renderer->tpagBindingCount = count;
-    }
-    if (renderer->tpagOwnerSprite != NULL && count > renderer->tpagOwnerSpriteCount) {
-        uint32_t oldCount = renderer->tpagOwnerSpriteCount;
-        renderer->tpagOwnerSprite =
-            safeRealloc(renderer->tpagOwnerSprite, (size_t)count * sizeof(int32_t));
-        for (uint32_t i = oldCount; i < count; ++i)
-            renderer->tpagOwnerSprite[i] = -1;
-        renderer->tpagOwnerSpriteCount = count;
     }
     return true;
 }
@@ -1376,73 +1400,6 @@ static WiiSurface* GX_surfaceForTpag(WiiRenderer* renderer, int32_t tpagIndex) {
         return NULL;
     WiiSurface* surface = &renderer->surfaces[binding->subtexIndex];
     return surface->used ? surface : NULL;
-}
-
-static void GX_buildTpagOwners(WiiRenderer* renderer, const DataWin* dataWin) {
-    if (dataWin == NULL) return;
-    free(renderer->tpagOwnerSprite);
-    free(renderer->warmedSprites);
-    renderer->tpagOwnerSprite = NULL;
-    renderer->tpagOwnerSpriteCount = 0u;
-    renderer->warmedSprites = NULL;
-    renderer->warmedSpriteCount = 0u;
-
-    renderer->tpagOwnerSprite = safeMalloc(
-        dataWin->tpag.count > 0u ? (size_t)dataWin->tpag.count * sizeof(int32_t) : sizeof(int32_t));
-    renderer->tpagOwnerSpriteCount = dataWin->tpag.count;
-    for (uint32_t i = 0u; i < dataWin->tpag.count; ++i)
-        renderer->tpagOwnerSprite[i] = -1;
-
-    for (uint32_t spriteIndex = 0u; spriteIndex < dataWin->sprt.count; ++spriteIndex) {
-        const Sprite* sprite = &dataWin->sprt.sprites[spriteIndex];
-        for (uint32_t frameIndex = 0u; frameIndex < sprite->textureCount; ++frameIndex) {
-            int32_t tpagIndex = sprite->tpagIndices != NULL ? sprite->tpagIndices[frameIndex] : -1;
-            if (tpagIndex < 0 || (uint32_t)tpagIndex >= dataWin->tpag.count) continue;
-            int32_t* owner = &renderer->tpagOwnerSprite[tpagIndex];
-            if (*owner == -1) {
-                *owner = (int32_t)spriteIndex;
-            } else if (*owner != (int32_t)spriteIndex) {
-                *owner = -2;
-            }
-        }
-    }
-
-    renderer->warmedSpriteCount = dataWin->sprt.count;
-    renderer->warmedSprites = safeCalloc(
-        renderer->warmedSpriteCount > 0u ? renderer->warmedSpriteCount : 1u, sizeof(bool));
-}
-
-static void GX_markAtlasItemPages(WiiRenderer* renderer, const WiiAtlasItem* item) {
-    if (item == NULL) return;
-    for (uint32_t i = 0u; i < item->fragmentCount; ++i) {
-        uint32_t fragmentIndex = item->fragmentStart + i;
-        if (fragmentIndex >= renderer->fragmentCount) continue;
-        uint16_t pageIndex = renderer->fragments[fragmentIndex].atlasId;
-        if (pageIndex >= renderer->pageCount) continue;
-        if (renderer->roomWantedPages != NULL) renderer->roomWantedPages[pageIndex] = true;
-        GX_loadRoomAtlasPage(renderer, pageIndex);
-    }
-}
-
-static void GX_prewarmTpagSprites(WiiRenderer* renderer, int32_t tpagIndex) {
-    if (renderer->base.dataWin == NULL || tpagIndex < 0 || renderer->tpagOwnerSprite == NULL ||
-        (uint32_t)tpagIndex >= renderer->base.dataWin->tpag.count) {
-        return;
-    }
-    int32_t spriteIndex = renderer->tpagOwnerSprite[tpagIndex];
-    if (spriteIndex < 0 || (uint32_t)spriteIndex >= renderer->base.dataWin->sprt.count ||
-        (uint32_t)spriteIndex >= renderer->warmedSpriteCount || renderer->warmedSprites == NULL ||
-        renderer->warmedSprites[spriteIndex]) {
-        return;
-    }
-
-    Sprite* sprite = &renderer->base.dataWin->sprt.sprites[spriteIndex];
-    for (uint32_t frameIndex = 0u; frameIndex < sprite->textureCount; ++frameIndex) {
-        int32_t frameTpagIndex = sprite->tpagIndices != NULL ? sprite->tpagIndices[frameIndex] : -1;
-        const WiiAtlasItem* item = GX_resolveAtlasItem(renderer, frameTpagIndex, NULL);
-        GX_markAtlasItemPages(renderer, item);
-    }
-    renderer->warmedSprites[spriteIndex] = true;
 }
 
 static void GX_unloadAtlasPage(WiiRenderer* renderer, uint32_t pageIndex) {
@@ -1543,95 +1500,17 @@ static bool GX_loadAtlasPage(WiiRenderer* renderer, uint32_t pageIndex) {
     return ok;
 }
 
-static bool GX_loadRoomAtlasPage(WiiRenderer* renderer, uint32_t pageIndex) {
-    if (pageIndex >= renderer->pageCount) return false;
-    if (renderer->roomWantedPages != NULL) renderer->roomWantedPages[pageIndex] = true;
-    return GX_loadAtlasPage(renderer, pageIndex);
-}
-
-static int GX_compareAtlasPageLoadRef(const void* lhs, const void* rhs) {
-    const WiiAtlasPageLoadRef* a = (const WiiAtlasPageLoadRef*)lhs;
-    const WiiAtlasPageLoadRef* b = (const WiiAtlasPageLoadRef*)rhs;
-    if (a->dataOffset < b->dataOffset) return -1;
-    if (a->dataOffset > b->dataOffset) return 1;
-    if (a->pageIndex < b->pageIndex) return -1;
-    if (a->pageIndex > b->pageIndex) return 1;
-    return 0;
-}
-
-static const WiiRoomManifestEntry* GX_findRoomManifestEntry(
-    const WiiRenderer* renderer, int32_t roomIndex) {
-    if (!renderer->roomManifest.loaded || roomIndex < 0) return NULL;
-    if (renderer->roomManifest.entryByRoomIndex != NULL &&
-        (uint32_t)roomIndex < renderer->roomManifest.entryByRoomIndexCount) {
-        int32_t entryIndex = renderer->roomManifest.entryByRoomIndex[roomIndex];
-        if (entryIndex >= 0 && (uint32_t)entryIndex < renderer->roomManifest.entryCount) {
-            return &renderer->roomManifest.entries[entryIndex];
-        }
-        return NULL;
-    }
-    for (uint32_t i = 0u; i < renderer->roomManifest.entryCount; ++i) {
-        if ((int32_t)renderer->roomManifest.entries[i].roomIndex == roomIndex)
-            return &renderer->roomManifest.entries[i];
-    }
-    return NULL;
-}
-
 void GX_syncRoom(WiiRenderer* renderer, int32_t roomIndex) {
     assert(renderer != NULL);
     if (roomIndex < 0 || renderer->activeRoomIndex == roomIndex) return;
     renderer->activeRoomIndex = roomIndex;
-    if (renderer->pages != NULL) {
-        for (uint32_t i = 0u; i < renderer->pageCount; ++i)
-            renderer->pages[i].loadFailed = false;
-    }
-    if (renderer->roomWantedPages != NULL)
-        memset(renderer->roomWantedPages, 0, sizeof(bool) * renderer->pageCount);
-    if (renderer->warmedSprites != NULL)
-        memset(renderer->warmedSprites, 0, sizeof(bool) * renderer->warmedSpriteCount);
+    if (renderer->pages == NULL) return;
+    for (uint32_t i = 0u; i < renderer->pageCount; ++i)
+        renderer->pages[i].loadFailed = false;
 
-    const WiiRoomManifestEntry* entry = GX_findRoomManifestEntry(renderer, roomIndex);
-    if (entry == NULL || entry->pageCount == 0u ||
-        entry->pageStart >= renderer->roomManifest.pageRefCount) {
-        GX_evictAtlasPages(renderer, 0u, UINT32_MAX);
-        return;
-    }
-
-    uint32_t maxRefs = entry->pageCount;
-    if (maxRefs > renderer->roomManifest.pageRefCount - entry->pageStart) {
-        maxRefs = renderer->roomManifest.pageRefCount - entry->pageStart;
-    }
-
-    bool* seen = calloc(renderer->pageCount > 0u ? renderer->pageCount : 1u, sizeof(bool));
-    WiiAtlasPageLoadRef* refs = malloc((size_t)maxRefs * sizeof(WiiAtlasPageLoadRef));
-    if (seen == NULL || refs == NULL) {
-        free(seen);
-        free(refs);
-        return;
-    }
-
-    uint32_t refCount = 0u;
-    for (uint32_t i = 0u; i < maxRefs; ++i) {
-        uint32_t refIndex = entry->pageStart + i;
-        uint16_t pageIndex = renderer->roomManifest.pageRefs[refIndex].pageIndex;
-        if (pageIndex >= renderer->pageCount) continue;
-        if (renderer->roomWantedPages != NULL) renderer->roomWantedPages[pageIndex] = true;
-        if (seen[pageIndex]) continue;
-        seen[pageIndex] = true;
-        refs[refCount++] = (WiiAtlasPageLoadRef){
-            .pageIndex = pageIndex,
-            .dataOffset = renderer->pages[pageIndex].dataOffset,
-        };
-    }
-
-    if (refCount > 1u) qsort(refs, refCount, sizeof(refs[0]), GX_compareAtlasPageLoadRef);
-    for (uint32_t i = 0u; i < refCount; ++i) {
-        GX_loadAtlasPage(renderer, refs[i].pageIndex);
-    }
-
-    free(seen);
-    free(refs);
-    GX_evictAtlasPages(renderer, 0u, UINT32_MAX);
+    GX_flushBatch(renderer);
+    for (uint32_t i = 0u; i < renderer->pageCount; ++i)
+        GX_unloadAtlasPage(renderer, i);
 }
 
 static WiiSurface* GX_getTarget(WiiRenderer* renderer) {
@@ -1748,7 +1627,7 @@ static void GX_readSurfaceRGBA(const WiiSurface* surface, uint32_t x, uint32_t y
         if (outA != NULL) *outA = 0u;
         return;
     }
-    if (surface->texFormat == PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) {
+    if (surface->texFormat == PIXELFORMAT_UNCOMPRESSED_R5G5B5A1) {
         uint32_t arOffset = GX_rgba8Offset(surface, x, y, 0u);
         uint32_t gbOffset = GX_rgba8Offset(surface, x, y, 32u);
         if (outA != NULL) *outA = surface->pixels[arOffset + 0u];
@@ -2623,7 +2502,7 @@ static bool GX_nextClippedAtlasFragment(WiiRenderer* renderer,
             textureWidth = physicalRight - physicalLeft;
             textureHeight = physicalBottom - physicalTop;
         }
-        if (!GX_loadRoomAtlasPage(renderer, frag->atlasId)) continue;
+        if (!GX_loadAtlasPage(renderer, frag->atlasId)) continue;
 
         *clip = (WiiAtlasFragmentClip){
             .page = &renderer->pages[frag->atlasId],
@@ -2653,7 +2532,6 @@ static void GX_drawAtlasPart(WiiRenderer* renderer, int32_t tpagIndex, int32_t s
     int32_t srcOffY, int32_t srcW, int32_t srcH, float x, float y, float xscale, float yscale,
     uint32_t color, float alpha) {
     if (!GX_isHostTarget(renderer)) return;
-    GX_prewarmTpagSprites(renderer, tpagIndex);
     const WiiAtlasItem* item = GX_resolveAtlasItem(renderer, tpagIndex, NULL);
     if (item == NULL) return;
     uint32_t offset = 0u;
@@ -2677,7 +2555,6 @@ static void GX_drawTransformedAtlasPart(WiiRenderer* renderer, int32_t tpagIndex
     if (srcW <= 0 || srcH <= 0 || dstRight == dstLeft || dstBottom == dstTop || alpha <= 0.0f)
         return;
 
-    GX_prewarmTpagSprites(renderer, tpagIndex);
     const WiiAtlasItem* item = GX_resolveAtlasItem(renderer, tpagIndex, NULL);
     if (item == NULL) return;
     float dstW = dstRight - dstLeft;
@@ -2712,7 +2589,6 @@ static void GX_drawAtlasPartQuad(WiiRenderer* renderer, int32_t tpagIndex, int32
     if (!GX_isHostTarget(renderer)) return;
     if (srcW <= 0 || srcH <= 0 || alpha <= 0.0f) return;
 
-    GX_prewarmTpagSprites(renderer, tpagIndex);
     const WiiAtlasItem* item = GX_resolveAtlasItem(renderer, tpagIndex, NULL);
     if (item == NULL) return;
 
@@ -2753,8 +2629,6 @@ static void GX_init(Renderer* base, DataWin* dataWin) {
     if (!GX_loadTpagBindings(renderer, dataWin)) {
         logError("Wii renderer: missing embedded TPAG bindings; regenerate preprocessed assets.\n");
     }
-    GX_buildTpagOwners(renderer, dataWin);
-    GX_loadRoomManifest(renderer);
 }
 
 static void GX_destroy(Renderer* base) {
@@ -2765,9 +2639,6 @@ static void GX_destroy(Renderer* base) {
         free(renderer->surfaces[i].pixels);
     GX_clearAtlas(renderer);
     GX_destroyTpagBindings(renderer);
-    free(renderer->tpagOwnerSprite);
-    free(renderer->warmedSprites);
-    GX_destroyRoomManifest(renderer);
     free(renderer->surfaces);
     arrfree(renderer->targetStack);
     free(renderer->dataWinPath);
@@ -3355,7 +3226,7 @@ static void GX_flush(Renderer* renderer) {
 
 static int32_t GX_createSurface(Renderer* base, int32_t width, int32_t height) {
     assert(base != NULL);
-    return GX_createSurfaceStorage((WiiRenderer*)base, width, height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    return GX_createSurfaceStorage((WiiRenderer*)base, width, height, PIXELFORMAT_UNCOMPRESSED_R5G5B5A1);
 }
 
 static bool GX_surfaceExists(Renderer* base, int32_t surfaceID) {
@@ -3503,7 +3374,7 @@ static void GX_surfaceResize(
     if (!GX_surfaceIdIsLive(renderer, resolved) || width <= 0 || height <= 0) return;
     if (renderer->targetSurfaceId == resolved) GX_bindHostTarget(renderer);
     WiiSurface* surface = &renderer->surfaces[resolved];
-    GX_allocSurfacePixels(renderer, surface, width, height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    GX_allocSurfacePixels(renderer, surface, width, height, PIXELFORMAT_UNCOMPRESSED_R5G5B5A1);
 }
 
 static void GX_surfaceFree(Renderer* base, int32_t surfaceID) {
@@ -3646,7 +3517,7 @@ static int32_t GX_createSpriteFromSurface(Renderer* base, int32_t surfaceID, int
     int32_t destY = copySrcY - srcRectY;
 
     int32_t snapshotSurfaceId =
-        GX_createSurfaceStorage(renderer, snapshotW, snapshotH, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        GX_createSurfaceStorage(renderer, snapshotW, snapshotH, PIXELFORMAT_UNCOMPRESSED_R5G5B5A1);
     if (snapshotSurfaceId < 0) return -1;
     source = &renderer->surfaces[resolved];
     WiiSurface* snapshot = &renderer->surfaces[snapshotSurfaceId];
@@ -3894,7 +3765,7 @@ static bool GX_drawAtlasTileQuad(WiiRenderer* renderer,
         return false;
     if (entry->atlasId != UINT16_MAX) {
         if (entry->atlasId >= renderer->pageCount ||
-            !GX_loadRoomAtlasPage(renderer, entry->atlasId))
+            !GX_loadAtlasPage(renderer, entry->atlasId))
             return false;
         GX_drawCi8Quad(renderer, &renderer->pages[entry->atlasId], entry->x,
             entry->y, entry->width, entry->height, quadX1, quadY1, quadX2, quadY2, quadX3, quadY3,
@@ -3909,7 +3780,7 @@ static bool GX_drawAtlasTileQuad(WiiRenderer* renderer,
         if (fragmentIndex >= renderer->fragmentCount) break;
         const WiiAtlasFragment* frag = &renderer->fragments[fragmentIndex];
         if (frag->atlasId >= renderer->pageCount ||
-            !GX_loadRoomAtlasPage(renderer, frag->atlasId))
+            !GX_loadAtlasPage(renderer, frag->atlasId))
             continue;
         float s0 = (float)frag->sourceX / (float)entry->srcW;
         float t0 = (float)frag->sourceY / (float)entry->srcH;
@@ -3936,7 +3807,7 @@ static bool GX_drawAtlasTileEntry(WiiRenderer* renderer, const WiiAtlasTileEntry
 
     if (entry->atlasId != UINT16_MAX) {
         if (entry->atlasId >= renderer->pageCount ||
-            !GX_loadRoomAtlasPage(renderer, entry->atlasId))
+            !GX_loadAtlasPage(renderer, entry->atlasId))
             return false;
         if (!GX_isHostTarget(renderer)) return false;
         GX_drawCi8QuadGX(renderer, &renderer->pages[entry->atlasId], entry->x, entry->y,
@@ -3952,7 +3823,7 @@ static bool GX_drawAtlasTileEntry(WiiRenderer* renderer, const WiiAtlasTileEntry
         if (fragmentIndex >= renderer->fragmentCount) break;
         const WiiAtlasFragment* frag = &renderer->fragments[fragmentIndex];
         if (frag->atlasId >= renderer->pageCount ||
-            !GX_loadRoomAtlasPage(renderer, frag->atlasId))
+            !GX_loadAtlasPage(renderer, frag->atlasId))
             continue;
         if (!GX_isHostTarget(renderer)) continue;
         GX_drawCi8QuadGX(renderer, &renderer->pages[frag->atlasId], frag->x, frag->y,

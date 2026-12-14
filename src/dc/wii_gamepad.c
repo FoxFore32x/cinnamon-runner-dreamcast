@@ -23,11 +23,11 @@ static float PAD_Clamp(float value, float min, float max){
 }
 
 static int8_t PAD_ConvertStick(float value){
-    return (value + 1.0f) * 0.5f;
+    return (int8_t)roundf(PAD_Clamp(value, -1.0f, 1.0f) * 127.0f);
 }
 
 static uint8_t PAD_ConvertTrigger(float value){
-    return (value + 1.0f) * 0.5f;
+    return (uint8_t)roundf(PAD_Clamp(value, 0.0f, 1.0f) * 255.0f);
 }
 
 void PAD_Read(PADStatus* status){
@@ -194,8 +194,13 @@ static float clampUnit(float value) {
 }
 
 static float applyInputDeadzone(float value) {
-    if (value > -WII_STICK_DEADZONE && value < WII_STICK_DEADZONE) return 0.0f;
-    return clampUnit(value);
+    value = clampUnit(value);
+    float magnitude = fabsf(value);
+    if (magnitude <= WII_STICK_DEADZONE) return 0.0f;
+
+    float scaledMagnitude =
+        (magnitude - WII_STICK_DEADZONE) / (1.0f - WII_STICK_DEADZONE);
+    return value < 0.0f ? -scaledMagnitude : scaledMagnitude;
 }
 
 static float normalizePadAxis(float value) {

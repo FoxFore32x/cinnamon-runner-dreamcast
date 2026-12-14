@@ -8,6 +8,31 @@
 // which enables miniaudio's built-in OGG Vorbis decoding support.
 #include "stb_vorbis.c"
 
+#if defined(__DREAMCAST__)
+#include <pthread.h>
+
+#ifndef MA_THREAD_DEFAULT_STACK_SIZE
+#define MA_THREAD_DEFAULT_STACK_SIZE (256 * 1024)
+#endif
+
+// Miniaudio's Dreamcast POSIX path passes NULL attributes, so apply its stack size here.
+static int ma_kos_pthread_create(pthread_t* thread, const pthread_attr_t* attr,
+    void* (*startRoutine)(void*), void* arg) {
+    if (attr != NULL) return pthread_create(thread, attr, startRoutine, arg);
+
+    pthread_attr_t stackAttr;
+    int result = pthread_attr_init(&stackAttr);
+    if (result != 0) return result;
+
+    result = pthread_attr_setstacksize(&stackAttr, MA_THREAD_DEFAULT_STACK_SIZE);
+    if (result == 0) result = pthread_create(thread, &stackAttr, startRoutine, arg);
+    pthread_attr_destroy(&stackAttr);
+    return result;
+}
+
+#define pthread_create ma_kos_pthread_create
+#endif
+
 #define MA_NO_FLAC
 #define MA_NO_MP3
 #define MINIAUDIO_IMPLEMENTATION
@@ -16,6 +41,9 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #endif
 #include <miniaudio/miniaudio.h>
+#if defined(__DREAMCAST__)
+#undef pthread_create
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
@@ -119,6 +147,34 @@ static char* resolveExternalPath(MaAudioSystem* ma, WSound* sound) {
     return ma->fileSystem->vtable->resolvePath(ma->fileSystem, filename);
 }
 
+static bool shouldStreamExternalSound(const char* path) {
+#if defined(__DREAMCAST__)
+    FILE* file = fopen(path, "rb");
+    if (file == NULL) {
+        logWarn("Audio: Could not inspect '%s'; attempting streamed playback\n", path);
+        return true;
+    }
+
+    if (fseek(file, 0, SEEK_END) != 0) {
+        fclose(file);
+        logWarn("Audio: Could not inspect '%s'; attempting streamed playback\n", path);
+        return true;
+    }
+
+    long fileSize = ftell(file);
+    fclose(file);
+    if (fileSize < 0) {
+        logWarn("Audio: Could not inspect '%s'; attempting streamed playback\n", path);
+        return true;
+    }
+
+    return (unsigned long)fileSize >= 128u * 1024u;
+#else
+    (void)path;
+    return false;
+#endif
+}
+
 // ===[ Vtable Implementations ]===
 
 static void maInit(AudioSystem* audio, DataWin* dataWin, FileSystem* fileSystem) {
@@ -129,8 +185,10 @@ static void maInit(AudioSystem* audio, DataWin* dataWin, FileSystem* fileSystem)
     ma_device_config deviceConfig = ma_device_config_init(ma_device_type_playback);
     deviceConfig.playback.format   = ma_format_f32;
     deviceConfig.playback.channels = 2;
-    deviceConfig.periods           = 3;
-    deviceConfig.periodSizeInMilliseconds = 10;
+    deviceConfig.sampleRate = 44100;
+    deviceConfig.periodSizeInFrames = 2048;
+    deviceConfig.periods = 2;
+    deviceConfig.noFixedSizedCallback = MA_TRUE;
     deviceConfig.dataCallback = ma_engine_data_callback_internal;
     deviceConfig.pUserData    = &ma->engine;
     ma_result deviceResult = ma_device_init(/*NULL, */&deviceConfig, &ma->device);
@@ -197,8 +255,8 @@ static void maDestroy(AudioSystem* audio) {
     }
     arrfree(ma->base.audioGroups);
 
-    ma_device_uninit(&ma->device);
     ma_engine_uninit(&ma->engine);
+    ma_device_uninit(&ma->device);
     free(ma);
 }
 
@@ -330,7 +388,9 @@ static int32_t maPlaySound(AudioSystem* audio, int32_t soundIndex, int32_t prior
                 return -1;
             }
 
-            result = ma_sound_init_from_file(&ma->engine, path, BS_SOUND_FLAG_ASYNC, &ma->listenerGroups[0], nullptr, &slot->maSound);
+            ma_uint32 flags = BS_SOUND_FLAG_ASYNC;
+            if (shouldStreamExternalSound(path)) flags |= BS_SOUND_FLAG_STREAM;
+            result = ma_sound_init_from_file(&ma->engine, path, flags, &ma->listenerGroups[0], nullptr, &slot->maSound);
             if (result != MA_SUCCESS) {
                 logWarn("Audio: Failed to load file for '%s' at '%s' (error %d)\n", sound->name, path, result);
                 free(path);

@@ -13,7 +13,7 @@ INCLUDES    := src src/image src/debug_font src/video src/dc \
                vendor/stb/ds vendor/stb/image vendor/stb/vorbis \
                vendor/md5 vendor/sha1 vendor/base64 vendor/bzip2 \
                vendor/miniz vendor/box2d/include src/default_font \
-               src/audio/miniaudio src/lz11
+               src/audio/miniaudio rc/lz11
 
 DATA        :=
 KOS_ROMDISK_DIR := romdisk
@@ -44,7 +44,8 @@ CFLAGS := -Wall -std=c11 -g \
           -Wno-missing-braces \
           $(KOS_LOCAL_CFLAGS) \
           $(DEFINES) \
-          -UENABLE_LEGACY_GL
+          -UENABLE_LEGACY_GL \
+          -DMA_THREAD_DEFAULT_STACK_SIZE=262144
 
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions
 

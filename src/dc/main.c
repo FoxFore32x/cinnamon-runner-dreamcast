@@ -9,6 +9,7 @@
 #include "../utils.h"
 #include "../vm.h"
 #include "../audio/miniaudio/ma_audio_system.h"
+#include "noop_audio_system.h"
 #include "default_font_renderer.h"
 #include "wii_log.h"
 #include "wii_file_system.h"
@@ -728,7 +729,7 @@ typedef struct {
     VMContext* vm;
     Renderer* renderer;
     WiiFileSystem* fileSystem;
-    MaAudioSystem* audio;
+    AudioSystem* audio;
     Runner* runner;
 } WiiGameSession;
 
@@ -1189,7 +1190,8 @@ static bool sessionLoad(WiiGameSession* session, const char* dataWinPath, char**
         .parseFunc = true,
         .parseStrg = true,
         .parseTxtr = false,
-        .parseAudo = false,
+        .parseAudo = true,
+        .lazyLoadAudio = true,
         .skipLoadingPreciseMasksForNonPreciseSprites = true,
         .progressCallback = overlay != NULL ? WiiOverlay_statusCallback : NULL,
         .progressCallbackUserData = overlay,
@@ -1215,7 +1217,8 @@ static bool sessionLoad(WiiGameSession* session, const char* dataWinPath, char**
         settings != NULL ? settings->atlasTextureCacheBytes : 0u);
     if (overlay != NULL) WiiOverlay_drawStatusScreen(overlay, gameName, "Creating audio...", true);
 
-    session->audio = MaAudioSystem_create(session->dataWin);
+    session->audio = (AudioSystem*) MaAudioSystem_create(session->dataWin);
+    //session->audio = (AudioSystem*) NoopAudioSystem_create();
     if (overlay != NULL) WiiOverlay_drawStatusScreen(overlay, gameName, "Creating runner...", true);
 
     session->runner = Runner_create(session->dataWin, session->vm, session->renderer,
